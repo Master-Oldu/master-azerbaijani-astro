@@ -15,7 +15,7 @@ coverImageAlt: "Numbers and calendar in Azerbaijani"
 
 Numbers come up in every conversation.
 
-Prices, phone numbers, addresses, times, dates, ages. You can get by without a lot of vocabulary, but without numbers you are stuck the moment someone asks how much something costs or when you need to be somewhere.
+Prices, phone numbers, addresses, times, dates, ages. You can get by without a lot of vocabulary, but without numbers you're stuck the moment someone asks how much something costs or when you need to be somewhere.
 
 Azerbaijani numbers follow a logical system. Once you know the base numbers, everything else builds from them predictably.
 
@@ -95,12 +95,12 @@ To answer, use **saat** (hour/clock) followed by the number.
 
 > **Saat birdir.** - *It is one o'clock. (1:00)*  
 > **Saat üçdür.** - *It is three o'clock. (3:00)*  
-> **Saat on ikidi.** - *It is twelve o'clock. (12:00)*  
+> **Saat on ikidir.** - *It is twelve o'clock. (12:00)*  
 
 For minutes past the hour, use **işləyir** (is working toward):
 
 > **Saat ikiyə on dəqiqə işləyir.** - *Ten minutes past one. (1:10)*  
-> **Saat beşə iyirmi işləyir.** - *Twenty past four. (4:20)*  
+> **Saat beşə iyirmi dəqiqə işləyir.** - *Twenty past four. (4:20)*  
 
 For minutes to the hour, use **qalıb** (is remaining):
 
@@ -132,8 +132,17 @@ For morning and afternoon:
 > **Şənbə** - Saturday  
 > **Bazar** - Sunday  
 
-One thing worth knowing: **Bazar** means Sunday, not market (though the same word is used for market in some contexts). 
+Two things worth knowing: 
+- In this context, **bazar** means "Sunday," not "market" (though it is the same word).
+- In everyday speech, people often refer to the days by number ("first day," "second day," etc.):
 
+> **Bazar ertəsi** OR **Birinci gün** - Monday  
+> **Çərşənbə axşamı** OR **İkinci gün** - Tuesday  
+> **Çərşənbə** OR **Üçüncü gün** - Wednesday  
+> **Cümə axşamı** OR **Dördüncü gün** - Thursday  
+> **Cümə**  OR **Beşinci gün** - Friday  
+> **Şənbə** OR **Altıncı gün** - Saturday  
+> **Bazar** OR **Yeddinci gün** - Sunday 
 
 ## Months of the year
 
