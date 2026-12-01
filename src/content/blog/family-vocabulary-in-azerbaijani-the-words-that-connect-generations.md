@@ -88,11 +88,11 @@ The cousin's identity is defined by which relative connects you, and if needed, 
 ## In-laws
 
 **qaynata** - father-in-law (spouse's father)  
-**qaynanа** - mother-in-law (spouse's mother)  
+**qaynana** - mother-in-law (spouse's mother)  
 **qayın** - brother-in-law (spouse's brother)  
 **baldız** - sister-in-law (spouse's sister)  
 **kürəkən** - son-in-law  
-**gəlin** - daughter-in-law / bride
+**gəlin** - daughter-in-law / bride  
 **bacanaq** - co-brother-in-law (when two sisters marry, their husbands can call each other bacanaq)
 
 
