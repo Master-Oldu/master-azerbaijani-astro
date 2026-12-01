@@ -95,6 +95,7 @@ The cousin's identity is defined by which relative connects you, and if needed, 
 **gəlin** - daughter-in-law / bride
 **bacanaq** - co-brother-in-law (when two sisters marry, their husbands can call each other bacanaq)
 
+
 **Gəlin** deserves special mention. It means both daughter-in-law and bride, and it carries significant cultural weight. A **gəlin** entering a family is a major social event, and the word itself signals a shift in relationships and responsibilities. You will hear it often at weddings and in family conversations.
 
 
