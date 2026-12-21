@@ -437,10 +437,33 @@ test('recognized Brevo failures are classified without logging raw messages', as
       assert.equal(entry.stage, item.stage);
       assert.equal(entry.brevoStatus, item.status);
       assert.equal(entry.category, item.category);
+      assert.equal(
+        entry.brevoCode,
+        item.body.code === 'too_many_requests' ? null : item.body.code,
+      );
       assertSafeLog(logs.lines[0], [item.body.message, 'contact@sendinblue.com']);
     } finally {
       logs.restore();
     }
+  }
+});
+
+test('unknown Brevo error codes are omitted from logs', async () => {
+  mockBrevoError({
+    status: 400,
+    body: { code: 'some_new_brevo_code', message: 'Unexpected upstream failure' },
+  });
+  const logs = captureLogs();
+  try {
+    const response = await subscribe(makeRequest({ email: 'fail@example.com' }));
+    assert.equal(response.status, 502);
+    const entry = JSON.parse(logs.lines[0]);
+    assert.equal(entry.brevoCode, null);
+    assert.equal(entry.category, 'unrecognized_upstream_error');
+    assert.equal(logs.lines[0].includes('some_new_brevo_code'), false);
+    assertSafeLog(logs.lines[0], ['Unexpected upstream failure']);
+  } finally {
+    logs.restore();
   }
 });
 

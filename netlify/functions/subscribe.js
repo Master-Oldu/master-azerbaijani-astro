@@ -89,8 +89,6 @@ const DOCUMENTED_BREVO_CODES = new Set([
   'Request already processed',
 ]);
 
-const SNAKE_CASE_BREVO_CODE = /^[a-z][a-z0-9_]{0,63}$/;
-
 export const DIAGNOSTIC_CATEGORIES = [
   'missing_config',
   'invalid_api_key',
@@ -109,9 +107,8 @@ export const DIAGNOSTIC_CATEGORIES = [
 function sanitizeBrevoCode(value) {
   if (typeof value !== 'string') return null;
   const code = value.trim();
-  if (!code || code.length > 64 || code.includes('@') || /https?:/i.test(code)) return null;
+  if (!code || code.includes('@') || /https?:/i.test(code)) return null;
   if (DOCUMENTED_BREVO_CODES.has(code)) return code;
-  if (SNAKE_CASE_BREVO_CODE.test(code)) return code;
   return null;
 }
 
