@@ -1,6 +1,5 @@
 ---
 import '../styles/global.css';
-import { SITE_TITLE } from '../consts';
 
 interface Props {
   title: string;
@@ -37,7 +36,7 @@ const { title, description } = Astro.props;
 <link
   rel="alternate"
   type="application/rss+xml"
-  title={SITE_TITLE}
+  title="Master Azerbaijani"
   href={new URL('rss.xml', Astro.site)}
 />
 
