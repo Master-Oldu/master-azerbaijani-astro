@@ -17,9 +17,12 @@ export const LEARNER_TYPES = [
   'Current Master Azerbaijani app user',
 ];
 
+const SUCCESS_MESSAGE =
+  "Thanks for signing up! If confirmation is needed, you'll receive an email shortly. Please check your spam folder too.";
+
 const SUCCESS_BODY = {
   ok: true,
-  message: 'Check your inbox! Please confirm your email address to complete your subscription.',
+  message: SUCCESS_MESSAGE,
 };
 
 const ipHits = new Map();
@@ -240,4 +243,15 @@ export default async (req) => {
   } catch {
     return genericError(502);
   }
+};
+
+// Free-plan code-based rule. Path must stay on the existing function URL
+// because a custom path would disable /.netlify/functions/subscribe.
+export const config = {
+  path: '/.netlify/functions/subscribe',
+  rateLimit: {
+    windowLimit: 5,
+    windowSize: 180,
+    aggregateBy: ['ip', 'domain'],
+  },
 };

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import subscribe, { resetRateLimits } from '../netlify/functions/subscribe.js';
+import subscribe, { config, resetRateLimits } from '../netlify/functions/subscribe.js';
+
+const SUCCESS_MESSAGE =
+  "Thanks for signing up! If confirmation is needed, you'll receive an email shortly. Please check your spam folder too.";
 
 const ENV = {
   BREVO_API_KEY: 'test-brevo-key',
@@ -64,7 +67,7 @@ test('valid submission starts Brevo double opt-in and hides list membership', as
 
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
-  assert.equal(body.message, 'Check your inbox! Please confirm your email address to complete your subscription.');
+  assert.equal(body.message, SUCCESS_MESSAGE);
   assert.equal(JSON.stringify(body).includes('already'), false);
 
   const doi = calls.find((call) => call.url.includes('doubleOptinConfirmation'));
@@ -124,7 +127,7 @@ test('already subscribed contacts get the same success response and no DOI write
   const response = await subscribe(makeRequest({ email: 'member@example.com' }));
   const body = await response.json();
   assert.equal(response.status, 200);
-  assert.equal(body.message, 'Check your inbox! Please confirm your email address to complete your subscription.');
+  assert.equal(body.message, SUCCESS_MESSAGE);
   assert.equal(calls.some((call) => call.url.includes('doubleOptinConfirmation')), false);
 });
 
@@ -134,7 +137,9 @@ test('unsubscribed contacts are not rewritten or unblocked', async () => {
     contact: { email: 'left@example.com', emailBlacklisted: true, listIds: [], listUnsubscribed: [3] },
   });
   const response = await subscribe(makeRequest({ email: 'left@example.com' }));
+  const body = await response.json();
   assert.equal(response.status, 200);
+  assert.equal(body.message, SUCCESS_MESSAGE);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url.includes('/v3/contacts/left%40example.com'), true);
   assert.equal(calls.some((call) => call.options.method === 'PUT' || call.options.method === 'DELETE'), false);
@@ -157,6 +162,15 @@ test('rate limiting blocks repeated submissions from the same IP', async () => {
   }
   const blocked = await subscribe(makeRequest({ email: 'user5@example.com' }, { ip: '198.51.100.20' }));
   assert.equal(blocked.status, 429);
+});
+
+test('exports a free-plan Netlify rate limit on the existing function path', () => {
+  assert.equal(config.path, '/.netlify/functions/subscribe');
+  assert.deepEqual(config.rateLimit, {
+    windowLimit: 5,
+    windowSize: 180,
+    aggregateBy: ['ip', 'domain'],
+  });
 });
 
 test('missing Brevo configuration fails closed', async () => {
