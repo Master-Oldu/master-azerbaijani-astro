@@ -6,7 +6,7 @@ layout: "../../layouts/LegalLayout.astro"
 
 # Terms of Service
 
-**Last updated: May 01, 2026**
+**Last updated: December 20, 2026**
 
 These Terms of Service (“Terms”) govern your use of **masterazerbaijani.com**, the **Master Azerbaijani mobile application**, and any content, lessons, materials, or services we provide.
 
@@ -95,13 +95,22 @@ Use of the website and app is at your own risk.
 
 ---
 
-# 7. External Links and Third-Party Services
+# 7. Newsletter
+
+If you subscribe to the blog newsletter, you must confirm your email address before the subscription is completed. You can unsubscribe using the link in any newsletter email, or by contacting us at **hello@masterazerbaijani.com**.
+
+The newsletter form on the app download page still uses Google Forms.
+
+---
+
+# 8. External Links and Third-Party Services
 
 Our website and app may contain links to third-party sites or services, including:
 
 - Apple App Store  
 - Google Play  
 - Google Forms  
+- Brevo, for blog newsletter confirmation and delivery  
 - Social media platforms  
 - Lemon Squeezy checkout pages, if used  
 
@@ -117,7 +126,7 @@ Use them at your own discretion.
 
 ---
 
-# 8. Account Deletion
+# 9. Account Deletion
 
 Users may delete their account directly from within the Master Azerbaijani mobile app.
 
@@ -131,7 +140,7 @@ Account deletion cannot be undone.
 
 ---
 
-# 9. Limitation of Liability
+# 10. Limitation of Liability
 
 To the fullest extent permitted by law, Master Azerbaijani is not liable for:
 
@@ -145,13 +154,13 @@ Our total liability for any claim shall not exceed the amount you paid directly 
 
 ---
 
-# 10. Governing Law
+# 11. Governing Law
 
 These Terms are governed by the laws of the **United States** and the **State of California**, without regard to conflict of law principles.
 
 ---
 
-# 11. Changes to These Terms
+# 12. Changes to These Terms
 
 We may update these Terms at any time.  
 The “Last Updated” date reflects the latest version.
@@ -160,7 +169,7 @@ Continued use of the website or app after changes are posted means you accept th
 
 ---
 
-# 12. Contact Us
+# 13. Contact Us
 
 For questions about these Terms:
 

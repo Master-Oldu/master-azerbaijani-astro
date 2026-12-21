@@ -11,7 +11,7 @@ export default defineConfig({
       // The private dashboard is omitted. Every existing public URL still passes.
       filter: (page) => {
         const path = new URL(page).pathname;
-        return path !== '/dashboard' && !path.startsWith('/dashboard/');
+        return path !== '/dashboard' && !path.startsWith('/dashboard/') && path !== '/newsletter-confirmed' && path !== '/newsletter-confirmed/';
       },
     }),
   ],
