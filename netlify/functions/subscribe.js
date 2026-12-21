@@ -50,6 +50,37 @@ function genericError(status = 502) {
   });
 }
 
+const SAFE_BREVO_CODE = /^[A-Za-z0-9_.: -]{1,64}$/;
+
+function sanitizeBrevoCode(value) {
+  if (typeof value !== 'string') return null;
+  const code = value.trim();
+  if (!code || code.includes('@') || !SAFE_BREVO_CODE.test(code)) return null;
+  return code;
+}
+
+async function readBrevoErrorCode(response) {
+  try {
+    const data = await response.clone().json();
+    return sanitizeBrevoCode(data?.code);
+  } catch {
+    return null;
+  }
+}
+
+function logSubscribeFailure({ stage, brevoStatus = null, brevoCode = null, missingEnv = null }) {
+  const entry = {
+    event: 'subscribe_failed',
+    stage,
+    brevoStatus,
+    brevoCode,
+  };
+  if (Array.isArray(missingEnv) && missingEnv.length > 0) {
+    entry.missingEnv = missingEnv;
+  }
+  console.error(JSON.stringify(entry));
+}
+
 function pruneHits(store, key, windowMs, now) {
   const recent = (store.get(key) || []).filter((stamp) => now - stamp < windowMs);
   store.set(key, recent);
@@ -105,18 +136,20 @@ function readConfig() {
   const listId = Number(process.env.BREVO_LIST_ID);
   const templateId = Number(process.env.BREVO_DOI_TEMPLATE_ID);
   const redirectUrl = process.env.BREVO_DOI_REDIRECT_URL;
+  const missingEnv = [];
 
-  if (!apiKey || !Number.isInteger(listId) || listId <= 0 || !Number.isInteger(templateId) || templateId <= 0) {
-    return null;
-  }
+  if (!apiKey) missingEnv.push('BREVO_API_KEY');
+  if (!Number.isInteger(listId) || listId <= 0) missingEnv.push('BREVO_LIST_ID');
+  if (!Number.isInteger(templateId) || templateId <= 0) missingEnv.push('BREVO_DOI_TEMPLATE_ID');
 
   try {
     const parsed = new URL(redirectUrl);
-    if (parsed.protocol !== 'https:') return null;
+    if (parsed.protocol !== 'https:') missingEnv.push('BREVO_DOI_REDIRECT_URL');
   } catch {
-    return null;
+    missingEnv.push('BREVO_DOI_REDIRECT_URL');
   }
 
+  if (missingEnv.length > 0) return { missingEnv };
   return { apiKey, listId, templateId, redirectUrl };
 }
 
@@ -134,13 +167,15 @@ async function brevoFetch(url, apiKey, options = {}) {
 
 async function getExistingContact(email, apiKey) {
   const response = await brevoFetch(`${BREVO_CONTACT_URL}/${encodeURIComponent(email)}`, apiKey);
-  if (response.status === 404) return null;
+  if (response.status === 404) return { contact: null };
   if (!response.ok) {
-    const error = new Error('contact_lookup_failed');
-    error.status = response.status;
-    throw error;
+    return {
+      failed: true,
+      brevoStatus: response.status,
+      brevoCode: await readBrevoErrorCode(response),
+    };
   }
-  return response.json();
+  return { contact: await response.json() };
 }
 
 function isUnsubscribed(contact, listId) {
@@ -208,28 +243,44 @@ export default async (req) => {
   }
 
   const config = readConfig();
-  if (!config) {
+  if (config.missingEnv) {
+    logSubscribeFailure({ stage: 'config', missingEnv: config.missingEnv });
     return json(503, { ok: false, message: 'Unable to complete your subscription right now. Please try again later.' });
   }
 
+  let existing;
   try {
-    const existing = await getExistingContact(email, config.apiKey);
-
-    // Never unblock or rewrite an unsubscribed contact, and never reveal that the address exists.
-    if (isUnsubscribed(existing, config.listId) || isAlreadySubscribed(existing, config.listId)) {
-      return json(200, SUCCESS_BODY);
+    const lookup = await getExistingContact(email, config.apiKey);
+    if (lookup.failed) {
+      logSubscribeFailure({
+        stage: 'contact_lookup',
+        brevoStatus: lookup.brevoStatus,
+        brevoCode: lookup.brevoCode,
+      });
+      return genericError(502);
     }
+    existing = lookup.contact;
+  } catch {
+    logSubscribeFailure({ stage: 'contact_lookup' });
+    return genericError(502);
+  }
 
-    const body = {
-      email,
-      includeListIds: [config.listId],
-      templateId: config.templateId,
-      redirectionUrl: config.redirectUrl,
-    };
-    if (learnerType) {
-      body.attributes = { LEARNER_TYPE: learnerType };
-    }
+  // Never unblock or rewrite an unsubscribed contact, and never reveal that the address exists.
+  if (isUnsubscribed(existing, config.listId) || isAlreadySubscribed(existing, config.listId)) {
+    return json(200, SUCCESS_BODY);
+  }
 
+  const body = {
+    email,
+    includeListIds: [config.listId],
+    templateId: config.templateId,
+    redirectionUrl: config.redirectUrl,
+  };
+  if (learnerType) {
+    body.attributes = { LEARNER_TYPE: learnerType };
+  }
+
+  try {
     const doiResponse = await brevoFetch(BREVO_DOI_URL, config.apiKey, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -239,8 +290,14 @@ export default async (req) => {
       return json(200, SUCCESS_BODY);
     }
 
+    logSubscribeFailure({
+      stage: 'doi_confirmation',
+      brevoStatus: doiResponse.status,
+      brevoCode: await readBrevoErrorCode(doiResponse),
+    });
     return genericError(502);
   } catch {
+    logSubscribeFailure({ stage: 'doi_confirmation' });
     return genericError(502);
   }
 };
