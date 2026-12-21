@@ -305,6 +305,23 @@ const {
   line-height: 1.5;
   color: var(--text);
 }
+
+.ma-signup__error {
+  display: none;
+  margin: 0.75rem 0 0;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  color: #ffd2a8;
+  text-align: left;
+}
+
+.ma-signup__hp {
+  position: absolute;
+  left: -10000px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
     </style>
   </head>
 
@@ -348,6 +365,15 @@ const {
 
             <div class="ma-signup__fields">
               <input
+                class="ma-signup__hp"
+                type="text"
+                id="ma-company"
+                name="company"
+                tabindex="-1"
+                autocomplete="off"
+                aria-hidden="true"
+              />
+              <input
                 class="ma-signup__input"
                 type="email"
                 id="ma-email"
@@ -371,13 +397,14 @@ const {
               </button>
             </div>
 
+            <p class="ma-signup__error" id="ma-error" role="alert"></p>
             <p class="ma-signup__footer">Takes 10 seconds &middot; Unsubscribe anytime</p>
           </div>
 
           <div class="ma-signup__success" id="ma-success">
             <div class="ma-signup__success-icon">✓</div>
-            <h4>You're in!</h4>
-            <p>Next post arrives in your inbox within 10 days.<br />Thanks for following along.</p>
+            <h4>Thanks for signing up!</h4>
+            <p>If confirmation is needed, you'll receive an email shortly. Please check your spam folder too.</p>
           </div>
         </div>
       </div>
@@ -409,35 +436,56 @@ const {
 
     <script>
       // ===== NEWSLETTER FORM =====
-      const FORM_URL = "https://docs.google.com/forms/d/e/1FAIpQLSfchV3ocgNUVAZrBzdIQ5KY1uUWvfYMqBgY2SyFbDFaeIdB-A/formResponse";
-      const ENTRY_EMAIL = "entry.1907978670";
-      const ENTRY_WHO   = "entry.369430217";
-
       const maBtn   = document.getElementById("ma-submit-btn");
       const maEmail = document.getElementById("ma-email") as HTMLInputElement;
       const maWho   = document.getElementById("ma-who") as HTMLSelectElement;
+      const maCompany = document.getElementById("ma-company") as HTMLInputElement;
+      const maError = document.getElementById("ma-error");
 
-      function maSubmit() {
+      function showSignupError(message: string) {
+        if (!maError) return;
+        maError.textContent = message;
+        maError.style.display = "block";
+      }
+
+      async function maSubmit() {
         if (!maEmail.value || !/\S+@\S+\.\S+/.test(maEmail.value)) {
           maEmail.focus();
           return;
         }
+        if (maError) {
+          maError.textContent = "";
+          maError.style.display = "none";
+        }
         maBtn.disabled = true;
         maBtn.textContent = "Subscribing…";
 
-        const params = new URLSearchParams();
-        params.append(ENTRY_EMAIL, maEmail.value);
-        if (maWho.value) params.append(ENTRY_WHO, maWho.value);
+        try {
+          const response = await fetch("/.netlify/functions/subscribe", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              email: maEmail.value,
+              learnerType: maWho.value,
+              company: maCompany.value,
+            }),
+          });
+          const data = await response.json().catch(() => ({}));
 
-        fetch(FORM_URL, {
-          method: "POST",
-          mode: "no-cors",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: params.toString()
-        }).finally(() => {
+          if (!response.ok || !data.ok) {
+            showSignupError(data.message || "Unable to complete your subscription right now. Please try again later.");
+            maBtn.disabled = false;
+            maBtn.textContent = "Subscribe to updates";
+            return;
+          }
+
           document.getElementById("ma-form-wrap")!.style.display = "none";
           document.getElementById("ma-success")!.style.display = "block";
-        });
+        } catch {
+          showSignupError("Unable to complete your subscription right now. Please try again later.");
+          maBtn.disabled = false;
+          maBtn.textContent = "Subscribe to updates";
+        }
       }
 
       maBtn.addEventListener("click", maSubmit);

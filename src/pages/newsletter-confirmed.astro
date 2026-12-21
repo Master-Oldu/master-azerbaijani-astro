@@ -1,0 +1,107 @@
+---
+import BaseHead from '../components/BaseHead.astro';
+import Header from '../components/Header.astro';
+import Footer from '../components/Footer.astro';
+---
+
+<html lang="en">
+  <head>
+    <BaseHead
+      title="Subscription confirmed - Master Azerbaijani"
+      description="Your Master Azerbaijani newsletter subscription is confirmed."
+    />
+    <meta name="robots" content="noindex, nofollow" />
+    <style>
+      .confirm-wrap {
+        max-width: 640px;
+        margin: 0 auto;
+      }
+
+      .confirm-card {
+        border: 1px solid var(--card-border);
+        border-radius: 14px;
+        overflow: hidden;
+        background: var(--card-bg);
+        color: var(--text);
+        backdrop-filter: blur(10px);
+        text-align: center;
+      }
+
+      .confirm-flag {
+        display: flex;
+        height: 4px;
+      }
+
+      .confirm-flag span:nth-child(1) { flex: 1; background: #0092BC; }
+      .confirm-flag span:nth-child(2) { flex: 1; background: #EF3340; }
+      .confirm-flag span:nth-child(3) { flex: 1; background: #00AE65; }
+
+      .confirm-body {
+        padding: 2.2rem 1.5rem 2rem;
+      }
+
+      .confirm-eyebrow {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #ff8c00;
+        margin: 0 auto 0.6rem;
+      }
+
+      .confirm-body h1 {
+        font-size: 2rem;
+        margin-bottom: 0.8rem;
+      }
+
+      .confirm-body p {
+        font-size: 1.05rem;
+        line-height: 1.6;
+        margin: 0 auto 1.4rem;
+      }
+
+      .confirm-link {
+        display: inline-block;
+        padding: 0.7rem 1.2rem;
+        font-weight: 700;
+        color: #185a9d;
+        background: #ff8c00;
+        border-radius: 8px;
+        text-decoration: none;
+      }
+
+      .confirm-link:hover {
+        background: #ffa12b;
+      }
+
+      @media (max-width: 640px) {
+        .confirm-body {
+          padding: 1.8rem 1.1rem 1.6rem;
+        }
+
+        .confirm-body h1 {
+          font-size: 1.6rem;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <Header />
+    <main class="page-container">
+      <div class="confirm-wrap">
+        <div class="confirm-card">
+          <div class="confirm-flag">
+            <span></span><span></span><span></span>
+          </div>
+          <div class="confirm-body">
+            <p class="confirm-eyebrow">Master Azerbaijani</p>
+            <h1>You’re subscribed</h1>
+            <p>Your email address is confirmed. New language tips, cultural insights, and learning resources will arrive in your inbox.</p>
+            <a class="confirm-link" href="/blog/">Back to the blog</a>
+          </div>
+        </div>
+      </div>
+    </main>
+    <Footer />
+  </body>
+</html>

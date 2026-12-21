@@ -6,7 +6,7 @@ layout: "../../layouts/LegalLayout.astro"
 
 # Privacy Policy
 
-**Last updated: May 01, 2026**
+**Last updated: December 20, 2026**
 
 Master Azerbaijani (“we,” “us,” or “our”) respects your privacy.  
 This Privacy Policy explains how we collect, use, and protect your information when you visit **masterazerbaijani.com** or interact with our services.
@@ -26,9 +26,12 @@ We currently collect **very limited personal information, and only** when you ch
 - **Newsletter or update sign-up**
   If you sign up to receive updates, learning content, or app-related announcements, we collect your:
   - Email address
-  - Any responses you provide
+  - An optional learner type, if you choose one
+  - Any other responses you provide
 
-  These submissions may be stored in **Google Workspace** or another form/email service we use.
+  Blog newsletter sign-ups are processed through our website and **Brevo**, our email service provider. We use a double opt-in process: after you submit the form, we send a confirmation email, and your address is added to the newsletter list only after you confirm.
+
+  The newsletter form on the app download page still uses **Google Forms**. Those submissions may be stored in **Google Workspace**.
 
 We **DO NOT** collect:
 - Names (unless you enter them manually)
@@ -83,6 +86,7 @@ We only share data with trusted service providers necessary to operate this webs
 
 - **Netlify**: website hosting  
 - **Google Workspace**: email + storage  
+- **Brevo**: blog newsletter delivery, double opt-in confirmation, and subscriber list management  
 - **Google Analytics**: website usage analytics
 - **Apple App Store and Google Play**: mobile app distribution and in-app purchase processing
 - **Lemon Squeezy**: handles website purchases, payments, and taxes, if used
