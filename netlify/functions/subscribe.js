@@ -50,30 +50,171 @@ function genericError(status = 502) {
   });
 }
 
-const SAFE_BREVO_CODE = /^[A-Za-z0-9_.: -]{1,64}$/;
+const DOCUMENTED_BREVO_CODES = new Set([
+  'invalid_parameter',
+  'missing_parameter',
+  'out_of_range',
+  'campaign_processing',
+  'campaign_sent',
+  'document_not_found',
+  'not_enough_credits',
+  'permission_denied',
+  'duplicate_parameter',
+  'duplicate_request',
+  'method_not_allowed',
+  'unauthorized',
+  'account_under_validation',
+  'not_acceptable',
+  'bad_request',
+  'unprocessable_entity',
+  'Domain does not exist',
+  'Contact email not found',
+  'Attribute not found',
+  'Category id not found',
+  'Invalid parameters passed',
+  'Record(s) for identifier not found',
+  'Returned when query params are invalid',
+  'Returned when invalid data posted',
+  'Feed not found',
+  'Campaign ID not found',
+  'api-key not found',
+  'DMARC policy requires domain authentication',
+  'DNS records not properly configured',
+  'Invalid OTP code provided',
+  'OTP code has expired',
+  'Domain already exists in your account',
+  'The sum of all IP weights must equal 100',
+  'Authentication failed',
+  'Insufficient credits',
+  'Request already processed',
+]);
+
+const SNAKE_CASE_BREVO_CODE = /^[a-z][a-z0-9_]{0,63}$/;
+
+export const DIAGNOSTIC_CATEGORIES = [
+  'missing_config',
+  'invalid_api_key',
+  'insufficient_contacts_permission',
+  'insufficient_transactional_email_permission',
+  'smtp_or_transactional_activation',
+  'invalid_doi_template',
+  'invalid_contact_list',
+  'invalid_redirect_url',
+  'invalid_contact_attributes',
+  'rate_limited',
+  'network_or_upstream_failure',
+  'unrecognized_upstream_error',
+];
 
 function sanitizeBrevoCode(value) {
   if (typeof value !== 'string') return null;
   const code = value.trim();
-  if (!code || code.includes('@') || !SAFE_BREVO_CODE.test(code)) return null;
-  return code;
+  if (!code || code.length > 64 || code.includes('@') || /https?:/i.test(code)) return null;
+  if (DOCUMENTED_BREVO_CODES.has(code)) return code;
+  if (SNAKE_CASE_BREVO_CODE.test(code)) return code;
+  return null;
 }
 
-async function readBrevoErrorCode(response) {
+function classifyMessage(message) {
+  const text = message.slice(0, 500).toLowerCase();
+
+  if (/access denied for resource\s+"?transactional[_ ]?email"?/.test(text) || /transactional email.{0,40}permission/.test(text)) {
+    return 'insufficient_transactional_email_permission';
+  }
+  if (/access denied for resource\s+"?contacts"?/.test(text) || /\bcontacts\b.{0,40}permission/.test(text)) {
+    return 'insufficient_contacts_permission';
+  }
+  if (
+    /smtp account needs to be activated/.test(text) ||
+    /transactional email.{0,40}activat/.test(text) ||
+    /smtp.{0,40}activat/.test(text) ||
+    /dmarc policy requires domain authentication/.test(text) ||
+    /dns records not properly configured/.test(text)
+  ) {
+    return 'smtp_or_transactional_activation';
+  }
+  if (/active doi template/.test(text) || /doi template/.test(text) || /\btemplateid\b/.test(text) || /template id/.test(text)) {
+    return 'invalid_doi_template';
+  }
+  if (/\bincludelistids\b/.test(text) || /list ids?/.test(text) || /list id is not valid/.test(text)) {
+    return 'invalid_contact_list';
+  }
+  if (/\bredirectionurl\b/.test(text) || /redirection url/.test(text) || /redirect url/.test(text)) {
+    return 'invalid_redirect_url';
+  }
+  if (
+    /attribute not found/.test(text) ||
+    /learner_type/.test(text) ||
+    /invalid attribute/.test(text) ||
+    /attribute value/.test(text) ||
+    /\battributes\b/.test(text)
+  ) {
+    return 'invalid_contact_attributes';
+  }
+  if (
+    /api[- ]?key not found/.test(text) ||
+    /invalid api[- ]?key/.test(text) ||
+    /key not found/.test(text) ||
+    /authentication failed/.test(text)
+  ) {
+    return 'invalid_api_key';
+  }
+  return null;
+}
+
+function classifyBrevoFailure({ stage, brevoStatus = null, brevoCode = null, message = '', network = false }) {
+  if (network) return 'network_or_upstream_failure';
+  if (brevoStatus === 429) return 'rate_limited';
+  if (typeof brevoStatus === 'number' && brevoStatus >= 500) return 'network_or_upstream_failure';
+
+  const fromMessage = typeof message === 'string' && message ? classifyMessage(message) : null;
+  if (fromMessage) return fromMessage;
+
+  if (brevoCode === 'Attribute not found') return 'invalid_contact_attributes';
+  if (
+    brevoCode === 'DMARC policy requires domain authentication' ||
+    brevoCode === 'DNS records not properly configured' ||
+    brevoCode === 'Domain does not exist'
+  ) {
+    return 'smtp_or_transactional_activation';
+  }
+  if (brevoCode === 'permission_denied' || brevoStatus === 403) {
+    if (stage === 'contact_lookup') return 'insufficient_contacts_permission';
+    return 'unrecognized_upstream_error';
+  }
+  if (brevoCode === 'api-key not found' || brevoCode === 'Authentication failed' || brevoCode === 'unauthorized') {
+    return 'invalid_api_key';
+  }
+  if (brevoStatus === 401) return 'invalid_api_key';
+
+  return 'unrecognized_upstream_error';
+}
+
+async function readBrevoError(response) {
   try {
     const data = await response.clone().json();
-    return sanitizeBrevoCode(data?.code);
+    return {
+      brevoCode: sanitizeBrevoCode(data?.code),
+      message: typeof data?.message === 'string' ? data.message : '',
+    };
   } catch {
-    return null;
+    return { brevoCode: null, message: '' };
   }
 }
 
-function logSubscribeFailure({ stage, brevoStatus = null, brevoCode = null, missingEnv = null }) {
+function logSubscribeFailure({
+  stage,
+  brevoStatus = null,
+  brevoCode = null,
+  category = 'unrecognized_upstream_error',
+  missingEnv = null,
+}) {
   const entry = {
     event: 'subscribe_failed',
     stage,
     brevoStatus,
     brevoCode,
+    category,
   };
   if (Array.isArray(missingEnv) && missingEnv.length > 0) {
     entry.missingEnv = missingEnv;
@@ -169,13 +310,29 @@ async function getExistingContact(email, apiKey) {
   const response = await brevoFetch(`${BREVO_CONTACT_URL}/${encodeURIComponent(email)}`, apiKey);
   if (response.status === 404) return { contact: null };
   if (!response.ok) {
+    const error = await readBrevoError(response);
     return {
       failed: true,
       brevoStatus: response.status,
-      brevoCode: await readBrevoErrorCode(response),
+      brevoCode: error.brevoCode,
+      category: classifyBrevoFailure({
+        stage: 'contact_lookup',
+        brevoStatus: response.status,
+        brevoCode: error.brevoCode,
+        message: error.message,
+      }),
     };
   }
-  return { contact: await response.json() };
+  try {
+    return { contact: await response.json() };
+  } catch {
+    return {
+      failed: true,
+      brevoStatus: response.status,
+      brevoCode: null,
+      category: 'unrecognized_upstream_error',
+    };
+  }
 }
 
 function isUnsubscribed(contact, listId) {
@@ -244,7 +401,7 @@ export default async (req) => {
 
   const config = readConfig();
   if (config.missingEnv) {
-    logSubscribeFailure({ stage: 'config', missingEnv: config.missingEnv });
+    logSubscribeFailure({ stage: 'config', category: 'missing_config', missingEnv: config.missingEnv });
     return json(503, { ok: false, message: 'Unable to complete your subscription right now. Please try again later.' });
   }
 
@@ -256,12 +413,16 @@ export default async (req) => {
         stage: 'contact_lookup',
         brevoStatus: lookup.brevoStatus,
         brevoCode: lookup.brevoCode,
+        category: lookup.category,
       });
       return genericError(502);
     }
     existing = lookup.contact;
   } catch {
-    logSubscribeFailure({ stage: 'contact_lookup' });
+    logSubscribeFailure({
+      stage: 'contact_lookup',
+      category: classifyBrevoFailure({ stage: 'contact_lookup', network: true }),
+    });
     return genericError(502);
   }
 
@@ -290,14 +451,24 @@ export default async (req) => {
       return json(200, SUCCESS_BODY);
     }
 
+    const error = await readBrevoError(doiResponse);
     logSubscribeFailure({
       stage: 'doi_confirmation',
       brevoStatus: doiResponse.status,
-      brevoCode: await readBrevoErrorCode(doiResponse),
+      brevoCode: error.brevoCode,
+      category: classifyBrevoFailure({
+        stage: 'doi_confirmation',
+        brevoStatus: doiResponse.status,
+        brevoCode: error.brevoCode,
+        message: error.message,
+      }),
     });
     return genericError(502);
   } catch {
-    logSubscribeFailure({ stage: 'doi_confirmation' });
+    logSubscribeFailure({
+      stage: 'doi_confirmation',
+      category: classifyBrevoFailure({ stage: 'doi_confirmation', network: true }),
+    });
     return genericError(502);
   }
 };
