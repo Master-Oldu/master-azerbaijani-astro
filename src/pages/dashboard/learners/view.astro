@@ -1,0 +1,30 @@
+---
+import DashboardLayout from '../../../layouts/DashboardLayout.astro';
+
+const demoPreview = import.meta.env.DEV && import.meta.env.PUBLIC_DASHBOARD_DEMO !== 'false';
+---
+
+<DashboardLayout
+  title="Learner details"
+  section="learners"
+  description={
+    demoPreview
+      ? 'Account, lesson progression, learning history, entitlements, and purchase records.'
+      : 'Learner details load only after the server confirms an administrator. The Purchases directory is not included.'
+  }
+>
+  <p class="loading">{demoPreview ? 'Loading demonstration data…' : 'Loading…'}</p>
+</DashboardLayout>
+
+<script>
+  import { startDashboard } from '../../../dashboard/gate';
+  import { readLearnerIdFromLocation } from '../../../dashboard/learner-location';
+
+  // Move any account id out of the query string before sign-in or reporting.
+  readLearnerIdFromLocation();
+
+  const root = document.querySelector('#dashboard-root');
+  if (root instanceof HTMLElement) {
+    void startDashboard(root, 'learner');
+  }
+</script>
