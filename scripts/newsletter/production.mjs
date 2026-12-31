@@ -13,9 +13,9 @@ import {
 } from './ledger.mjs';
 import {
   BrevoError,
+  assertProductionCampaignReadyToSend,
   buildProductionCampaignPayload,
-  campaignSendAccepted,
-  campaignTargetsProductionList,
+  classifyCampaignDelivery,
   createProductionEmailCampaign,
   findCampaignByName,
   getEmailCampaign,
@@ -33,11 +33,14 @@ import { requireApiKey } from './config.mjs';
 import {
   createUninitializedLedger,
   isHistoricalOrProcessed,
+  isOnOrBeforeInitialization,
   readLedgerFile,
   recordLedgerArticle,
   requireInitializedLedger,
   writeLedgerFile,
 } from './production-state.mjs';
+
+const PENDING_LEDGER_STATUSES = ['draft_created', 'send_intent', 'send_pending', 'send_uncertain', 'send_failed'];
 
 async function persist(stateDir, ledger, persistState, message) {
   await writeLedgerFile(stateDir, ledger);
@@ -105,6 +108,7 @@ export async function initializeProductionState({
     outcome: 'initialized',
     historicalCount: published.length,
     testedArticleExcluded: published.some((article) => article.guid === TESTED_ARTICLE_GUID),
+    initializedAt: ledger.initializedAt,
     campaignsCreated: 0,
     emailsSent: 0,
   };
@@ -119,32 +123,133 @@ async function findEligibleArticles({ ledger, feedItems, fetchImpl, now, resumeG
     const validation = validateArticle(item, { now });
     if (!validation.ok) {
       const future = validation.errors.includes('Article publication date is still in the future.');
-      if (!future && !isHistoricalOrProcessed(ledger, validation.article?.guid || item.guid)) {
+      if (!future && !isHistoricalOrProcessed(ledger, validation.article?.guid || item.guid, validation.article?.articleUrl || item.articleUrl)) {
         throw new Error(`Invalid article data for ${item.guid || 'unknown article'}: ${validation.errors.join('; ')}`);
       }
       skipped.push({ guid: item.guid, reason: validation.errors.join('; ') });
       continue;
     }
-    if (isHistoricalOrProcessed(ledger, validation.article.guid) && validation.article.guid !== resumeGuid) {
-      skipped.push({ guid: validation.article.guid, reason: 'already_recorded' });
-      continue;
+
+    const article = validation.article;
+    if (article.guid !== resumeGuid) {
+      if (isHistoricalOrProcessed(ledger, article.guid, article.articleUrl)) {
+        skipped.push({ guid: article.guid, reason: 'already_recorded' });
+        continue;
+      }
+      if (isOnOrBeforeInitialization(article, ledger)) {
+        skipped.push({ guid: article.guid, reason: 'published_on_or_before_initialization' });
+        continue;
+      }
     }
 
-    const publication = await verifyArticlePublished(validation.article.articleUrl, fetchImpl);
+    const publication = await verifyArticlePublished(article.articleUrl, fetchImpl);
     if (!publication.published) {
-      skipped.push({ guid: validation.article.guid, reason: publication.reason });
+      skipped.push({ guid: article.guid, reason: publication.reason });
       continue;
     }
 
-    const cover = await verifyCoverImage(validation.article.coverImageUrl, fetchImpl);
+    const cover = await verifyCoverImage(article.coverImageUrl, fetchImpl);
     if (!cover.ok) {
-      throw new Error(`Cover image is not accessible for ${validation.article.guid}: ${cover.reason}`);
+      throw new Error(`Cover image is not accessible for ${article.guid}: ${cover.reason}`);
     }
 
-    eligible.push(validation.article);
+    eligible.push(article);
   }
 
   return { eligible, skipped };
+}
+
+function deliveryResult({
+  mode,
+  outcome,
+  article,
+  campaign,
+  emailsSent = 0,
+  campaignsCreated = 0,
+}) {
+  return {
+    mode,
+    outcome,
+    title: article?.title,
+    guid: article?.guid,
+    articleUrl: article?.articleUrl,
+    campaignId: campaign?.id ?? null,
+    brevoStatus: campaign?.status || 'unknown',
+    emailsSent,
+    campaignsCreated,
+  };
+}
+
+async function recordAcceptedCampaign({
+  ledger,
+  article,
+  campaign,
+  stateDir,
+  persistState,
+  now,
+  mode,
+  campaignsCreated = 0,
+}) {
+  const delivery = classifyCampaignDelivery(campaign);
+
+  if (delivery.kind === 'sent') {
+    const nextLedger = recordLedgerArticle(ledger, article.guid, {
+      status: 'sent',
+      title: article.title,
+      articleUrl: article.articleUrl,
+      campaignId: campaign.id,
+      brevoStatus: delivery.status,
+      sentAt: now.toISOString(),
+    }, now);
+    await persist(stateDir, nextLedger, persistState, `Record confirmed newsletter send for ${article.guid}`);
+    return deliveryResult({
+      mode,
+      outcome: 'sent',
+      article,
+      campaign: { ...campaign, status: delivery.status },
+      campaignsCreated,
+    });
+  }
+
+  if (delivery.kind === 'queued' || delivery.kind === 'processing') {
+    const nextLedger = recordLedgerArticle(ledger, article.guid, {
+      status: 'send_pending',
+      title: article.title,
+      articleUrl: article.articleUrl,
+      campaignId: campaign.id,
+      brevoStatus: delivery.status,
+    }, now);
+    await persist(stateDir, nextLedger, persistState, `Record pending newsletter campaign for ${article.guid}`);
+    return deliveryResult({
+      mode,
+      outcome: delivery.kind,
+      article,
+      campaign: { ...campaign, status: delivery.status },
+      campaignsCreated,
+    });
+  }
+
+  if (delivery.kind === 'failed') {
+    const nextLedger = recordLedgerArticle(ledger, article.guid, {
+      status: 'send_failed',
+      title: article.title,
+      articleUrl: article.articleUrl,
+      campaignId: campaign.id,
+      brevoStatus: delivery.status,
+    }, now);
+    await persist(stateDir, nextLedger, persistState, `Record failed newsletter campaign for ${article.guid}`);
+    throw new Error(`Brevo campaign delivery failed with status ${delivery.status}. sendNow was not retried.`);
+  }
+
+  const nextLedger = recordLedgerArticle(ledger, article.guid, {
+    status: 'send_uncertain',
+    title: article.title,
+    articleUrl: article.articleUrl,
+    campaignId: campaign?.id || null,
+    brevoStatus: delivery.status,
+  }, now);
+  await persist(stateDir, nextLedger, persistState, `Record uncertain newsletter send for ${article.guid}`);
+  throw new Error('Previous production send is uncertain. sendNow was not retried.');
 }
 
 async function recoverPendingArticle({
@@ -159,37 +264,53 @@ async function recoverPendingArticle({
 }) {
   const apiKey = requireApiKey(env.BREVO_API_KEY);
   const campaign = await reconcileCampaign({ apiKey, guid: entry.guid, fetchImpl });
+  const article = {
+    guid: entry.guid,
+    title: entry.title,
+    articleUrl: entry.articleUrl,
+  };
 
-  if (campaign && campaignSendAccepted(campaign)) {
-    const nextLedger = recordLedgerArticle(ledger, entry.guid, {
-      status: 'sent',
-      campaignId: campaign.id,
-      brevoStatus: campaign.status,
-      sentAt: now.toISOString(),
-    }, now);
-    await persist(stateDir, nextLedger, persistState, `Record reconciled newsletter send for ${entry.guid}`);
-    return {
+  if (!campaign) {
+    if (entry.status === 'draft_created') {
+      throw new Error('A draft campaign is recorded but the matching Brevo campaign is missing.');
+    }
+    return recordAcceptedCampaign({
+      ledger,
+      article,
+      campaign: { id: entry.campaignId || null, status: 'unknown' },
+      stateDir,
+      persistState,
+      now,
       mode,
-      outcome: 'already_sent',
-      title: entry.title,
-      guid: entry.guid,
-      campaignId: campaign.id,
-      brevoStatus: campaign.status,
-      emailsSent: 0,
-    };
+    });
   }
 
-  if (entry.status === 'draft_created' && campaign && String(campaign.status || 'draft') === 'draft') {
+  const delivery = classifyCampaignDelivery(campaign);
+  if (['sent', 'queued', 'processing', 'failed'].includes(delivery.kind)) {
+    return recordAcceptedCampaign({
+      ledger,
+      article,
+      campaign,
+      stateDir,
+      persistState,
+      now,
+      mode,
+    });
+  }
+
+  if (entry.status === 'draft_created' && delivery.kind === 'draft') {
     return { resume: true, ledger };
   }
 
-  const nextLedger = recordLedgerArticle(ledger, entry.guid, {
-    status: 'send_uncertain',
-    campaignId: campaign?.id || entry.campaignId || null,
-    brevoStatus: campaign?.status || 'unknown',
-  }, now);
-  await persist(stateDir, nextLedger, persistState, `Record uncertain newsletter send for ${entry.guid}`);
-  throw new Error('Previous production send is uncertain. sendNow was not retried.');
+  return recordAcceptedCampaign({
+    ledger,
+    article,
+    campaign,
+    stateDir,
+    persistState,
+    now,
+    mode,
+  });
 }
 
 async function reconcileCampaign({ apiKey, guid, fetchImpl }) {
@@ -237,7 +358,7 @@ export async function runProductionCycle({
 
   if (mode === 'production') {
     const pending = Object.values(ledger.articles).filter((entry) =>
-      ['draft_created', 'send_intent', 'send_pending', 'send_uncertain'].includes(entry.status),
+      PENDING_LEDGER_STATUSES.includes(entry.status),
     );
     if (pending.length > 1) {
       throw new Error('Duplicate prevention found multiple unfinished production campaigns.');
@@ -312,6 +433,7 @@ export async function runProductionCycle({
   }
 
   const apiKey = requireApiKey(env.BREVO_API_KEY);
+  const expectedName = campaignLookupKey(article.guid);
   let nextLedger = ledger;
   let campaign = await reconcileCampaign({ apiKey, guid: article.guid, fetchImpl });
 
@@ -319,42 +441,36 @@ export async function runProductionCycle({
     throw new Error('Refusing to send a test campaign to production.');
   }
 
-  if (campaign && campaignSendAccepted(campaign)) {
-    nextLedger = recordLedgerArticle(nextLedger, article.guid, {
-      status: 'sent',
-      title: article.title,
-      articleUrl: article.articleUrl,
-      campaignId: campaign.id,
-      brevoStatus: campaign.status,
-      sentAt: now.toISOString(),
-    }, now);
-    await persist(stateDir, nextLedger, persistState, `Record reconciled newsletter send for ${article.guid}`);
-    return {
-      mode,
-      outcome: 'already_sent',
-      title: article.title,
-      guid: article.guid,
-      campaignId: campaign.id,
-      brevoStatus: campaign.status,
-      emailsSent: 0,
-    };
+  if (campaign) {
+    const existing = classifyCampaignDelivery(campaign);
+    if (['sent', 'queued', 'processing', 'failed'].includes(existing.kind)) {
+      return recordAcceptedCampaign({
+        ledger: nextLedger,
+        article,
+        campaign,
+        stateDir,
+        persistState,
+        now,
+        mode,
+      });
+    }
+    if (['send_intent', 'send_pending', 'send_uncertain'].includes(ledger.articles[article.guid]?.status)) {
+      return recordAcceptedCampaign({
+        ledger: nextLedger,
+        article,
+        campaign,
+        stateDir,
+        persistState,
+        now,
+        mode,
+      });
+    }
   }
 
-  if (campaign && ['send_intent', 'send_pending', 'send_uncertain'].includes(ledger.articles[article.guid]?.status)) {
-    nextLedger = recordLedgerArticle(nextLedger, article.guid, {
-      status: 'send_uncertain',
-      title: article.title,
-      articleUrl: article.articleUrl,
-      campaignId: campaign.id,
-      brevoStatus: campaign.status || 'unknown',
-    }, now);
-    await persist(stateDir, nextLedger, persistState, `Record uncertain newsletter send for ${article.guid}`);
-    throw new Error('Previous production send is uncertain. sendNow was not retried.');
-  }
-
+  let campaignsCreated = 0;
   if (!campaign) {
     const payload = buildProductionCampaignPayload({
-      name: campaignLookupKey(article.guid),
+      name: expectedName,
       subject: buildNewsletterSubject(),
       previewText: buildPreviewText(article),
       htmlContent: html,
@@ -363,6 +479,7 @@ export async function runProductionCycle({
     try {
       const created = await createProductionEmailCampaign({ apiKey, payload, fetchImpl });
       campaign = { id: created.id, name: payload.name, status: 'draft' };
+      campaignsCreated = 1;
     } catch (error) {
       if (error instanceof BrevoError && error.ambiguous) {
         campaign = await reconcileCampaign({ apiKey, guid: article.guid, fetchImpl });
@@ -379,19 +496,14 @@ export async function runProductionCycle({
   }
 
   const details = await getEmailCampaign({ apiKey, campaignId: campaign.id, fetchImpl });
-  if (!campaignTargetsProductionList(details)) {
-    throw new Error('Production campaign is not attached to subscriber list 3.');
-  }
-  if (String(details.name || campaign.name || '').startsWith('blog-newsletter-test:')) {
-    throw new Error('Refusing to send a test campaign to production.');
-  }
+  assertProductionCampaignReadyToSend(details, expectedName);
 
   nextLedger = recordLedgerArticle(nextLedger, article.guid, {
     status: 'draft_created',
     title: article.title,
     articleUrl: article.articleUrl,
     campaignId: campaign.id,
-    brevoStatus: details.status || 'draft',
+    brevoStatus: details.status,
   }, now);
   await persist(stateDir, nextLedger, persistState, `Record newsletter draft for ${article.guid}`);
 
@@ -401,75 +513,37 @@ export async function runProductionCycle({
   }, now);
   await persist(stateDir, nextLedger, persistState, `Persist newsletter send intent for ${article.guid}`);
 
-  let sendStatus;
+  const readyToSend = await getEmailCampaign({ apiKey, campaignId: campaign.id, fetchImpl });
+  assertProductionCampaignReadyToSend(readyToSend, expectedName);
+
   try {
-    const sent = await sendCampaignNow({ apiKey, campaignId: campaign.id, fetchImpl });
-    sendStatus = sent.status;
+    await sendCampaignNow({ apiKey, campaignId: campaign.id, fetchImpl });
   } catch (error) {
     if (error instanceof BrevoError && error.ambiguous) {
       const recovered = await getEmailCampaign({ apiKey, campaignId: campaign.id, fetchImpl });
-      if (campaignSendAccepted(recovered)) {
-        nextLedger = recordLedgerArticle(nextLedger, article.guid, {
-          status: 'sent',
-          campaignId: campaign.id,
-          brevoStatus: recovered.status,
-          sentAt: now.toISOString(),
-        }, now);
-        await persist(stateDir, nextLedger, persistState, `Record confirmed newsletter send for ${article.guid}`);
-        return {
-          mode,
-          outcome: 'sent',
-          title: article.title,
-          guid: article.guid,
-          campaignId: campaign.id,
-          brevoStatus: recovered.status,
-          emailsSent: 1,
-        };
-      }
-      nextLedger = recordLedgerArticle(nextLedger, article.guid, {
-        status: 'send_uncertain',
-        campaignId: campaign.id,
-        brevoStatus: recovered?.status || 'unknown',
-      }, now);
-      await persist(stateDir, nextLedger, persistState, `Record uncertain newsletter send for ${article.guid}`);
-      throw new BrevoError('Production send was uncertain. sendNow was not retried.', {
-        kind: 'ambiguous',
-        ambiguous: true,
+      return recordAcceptedCampaign({
+        ledger: nextLedger,
+        article,
+        campaign: recovered || { id: campaign.id, status: 'unknown' },
+        stateDir,
+        persistState,
+        now,
+        mode,
+        campaignsCreated,
       });
     }
     throw error;
   }
 
   const confirmed = await getEmailCampaign({ apiKey, campaignId: campaign.id, fetchImpl });
-  if (!campaignSendAccepted(confirmed)) {
-    nextLedger = recordLedgerArticle(nextLedger, article.guid, {
-      status: 'send_uncertain',
-      campaignId: campaign.id,
-      brevoStatus: confirmed?.status || 'unknown',
-    }, now);
-    await persist(stateDir, nextLedger, persistState, `Record uncertain newsletter send for ${article.guid}`);
-    throw new Error('Brevo did not confirm campaign delivery. sendNow was not retried.');
-  }
-
-  nextLedger = recordLedgerArticle(nextLedger, article.guid, {
-    status: 'sent',
-    campaignId: campaign.id,
-    brevoStatus: confirmed.status,
-    sendNowStatus: sendStatus,
-    sentAt: now.toISOString(),
-  }, now);
-  await persist(stateDir, nextLedger, persistState, `Record newsletter send for ${article.guid}`);
-
-  return {
+  return recordAcceptedCampaign({
+    ledger: nextLedger,
+    article,
+    campaign: confirmed || { id: campaign.id, status: 'unknown' },
+    stateDir,
+    persistState,
+    now,
     mode,
-    outcome: 'sent',
-    title: article.title,
-    guid: article.guid,
-    articleUrl: article.articleUrl,
-    campaignId: campaign.id,
-    brevoStatus: confirmed.status,
-    sendNowStatus: sendStatus,
-    emailsSent: 1,
-    campaignsCreated: 1,
-  };
+    campaignsCreated,
+  });
 }

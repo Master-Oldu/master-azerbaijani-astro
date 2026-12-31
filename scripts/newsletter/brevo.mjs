@@ -242,6 +242,75 @@ export function campaignTargetsProductionList(campaign) {
   return Array.isArray(lists) && lists.map(Number).includes(PRODUCTION_LIST_ID);
 }
 
+function recipientIds(value) {
+  if (value == null) return [];
+  if (!Array.isArray(value)) return null;
+  return value.map(Number);
+}
+
+export function assertProductionCampaignReadyToSend(campaign, expectedName) {
+  if (!campaign || typeof campaign !== 'object') {
+    throw new Error('Production campaign details are missing.');
+  }
+  if (typeof expectedName !== 'string' || !expectedName) {
+    throw new Error('Expected production campaign name is missing.');
+  }
+  if (campaign.name !== expectedName) {
+    throw new Error('Production campaign name does not match the expected article campaign.');
+  }
+  if (String(campaign.name).startsWith('blog-newsletter-test:')) {
+    throw new Error('Refusing to send a test campaign to production.');
+  }
+  if (String(campaign.status || '') !== 'draft') {
+    throw new Error('Production campaign must be a draft immediately before sendNow.');
+  }
+  if (campaign.scheduledAt) {
+    throw new Error('Production campaigns must not have a separate schedule.');
+  }
+  if (campaign.sendAtBestTime === true) {
+    throw new Error('Production campaigns must not have a separate schedule.');
+  }
+
+  const recipients = campaign.recipients;
+  if (!recipients || typeof recipients !== 'object' || Array.isArray(recipients)) {
+    throw new Error('Production campaign recipients are missing.');
+  }
+
+  const lists = recipientIds(recipients.lists ?? recipients.listIds);
+  if (!lists || lists.length !== 1 || lists[0] !== PRODUCTION_LIST_ID) {
+    throw new Error('Production campaigns must target only subscriber list 3.');
+  }
+  if (recipients.lists && recipients.listIds) {
+    const listIds = recipientIds(recipients.listIds);
+    if (!listIds || listIds.length !== 1 || listIds[0] !== PRODUCTION_LIST_ID) {
+      throw new Error('Production campaigns must target only subscriber list 3.');
+    }
+  }
+
+  const segments = recipientIds(recipients.segments);
+  if (segments == null || segments.length > 0) {
+    throw new Error('Production campaigns must not target segments.');
+  }
+  const excludedSegments = recipientIds(recipients.excludedSegments);
+  if (excludedSegments == null) {
+    throw new Error('Production campaign recipient details are unexpected.');
+  }
+
+  return campaign;
+}
+
+export function classifyCampaignDelivery(campaign) {
+  const status = String(campaign?.status || '').trim().toLowerCase();
+  if (status === 'queued') return { kind: 'queued', status };
+  if (status === 'in_process') return { kind: 'processing', status };
+  if (status === 'sent') return { kind: 'sent', status };
+  if (status === 'suspended' || status === 'cancelled' || status === 'cancelling') {
+    return { kind: 'failed', status };
+  }
+  if (status === 'draft') return { kind: 'draft', status };
+  return { kind: 'uncertain', status: status || 'unknown' };
+}
+
 export async function createProductionEmailCampaign({ apiKey, payload, fetchImpl, timeoutMs } = {}) {
   assertProductionRecipients(payload);
   const result = await brevoRequest({
@@ -290,7 +359,5 @@ export async function sendCampaignNow({ apiKey, campaignId, fetchImpl, timeoutMs
 }
 
 export function campaignSendAccepted(campaign) {
-  return SENT_STATUS_SET.has(String(campaign?.status || '').toLowerCase());
+  return classifyCampaignDelivery(campaign).kind === 'sent';
 }
-
-const SENT_STATUS_SET = new Set(['queued', 'in_process', 'sent']);

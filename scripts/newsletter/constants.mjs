@@ -29,7 +29,9 @@ export const PRODUCTION_STATE_FILE = 'ledger.json';
 export const TESTED_ARTICLE_GUID =
   'https://masterazerbaijani.com/blog/planning-your-next-chapter-where-to-take-your-azerbaijani-in-2027/';
 export const MAX_AUTOMATIC_ARTICLES_PER_RUN = 1;
-export const SENT_CAMPAIGN_STATUSES = ['queued', 'in_process', 'sent'];
+export const SENT_CAMPAIGN_STATUSES = ['sent'];
+export const PENDING_CAMPAIGN_STATUSES = ['queued', 'in_process'];
+export const FAILED_CAMPAIGN_STATUSES = ['suspended', 'cancelled', 'cancelling'];
 
 export function getFooterLocation(env = process.env) {
   const configured = typeof env.NEWSLETTER_FOOTER_LOCATION === 'string'

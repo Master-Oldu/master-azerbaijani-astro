@@ -27,8 +27,10 @@ Manual mode `initialize`:
 1. Fetches the live RSS feed.
 2. Records every currently published article as `historical_skipped`.
 3. Marks the December 30 tested article as excluded from automatic delivery.
-4. Creates and sends no campaigns.
-5. Refuses to run again after initialization succeeds.
+4. Persists `initializedAt` as an eligibility cutoff.
+5. Creates and sends no campaigns.
+6. Refuses to run again after initialization succeeds.
+7. Reports `historicalCount` and `testedArticleExcluded` in the GitHub Actions summary.
 
 After activation, missing or corrupted state fails the run and sends nothing.
 
@@ -42,11 +44,14 @@ For one eligible new article the workflow:
 4. Creates a campaign targeting list 3 if needed.
 5. Persists send intent on the state branch.
 6. Calls `POST /v3/emailCampaigns/{campaignId}/sendNow`.
-7. Verifies Brevo campaign status before recording the article as sent.
+7. Immediately before `sendNow`, verifies the live campaign is named `blog-newsletter:<guid>`, targets exactly list 3, has no segments, is still a draft, and has no separate schedule.
+8. Records queued or `in_process` campaigns as pending until Brevo reports `sent`.
+
+An article is eligible only when its GUID and canonical URL are unrecorded and its publication date is after `initializedAt`.
 
 If more than one new article is eligible, the run fails and sends nothing.
 
-Uncertain create or send responses are reconciled by lookup. sendNow is never retried blindly.
+Queued or processing campaigns are reconciled on later runs without calling `sendNow` again. Failed, cancelled, or uncertain campaigns are reported and not retried. Recipient delivery counts are not reported without Brevo statistics.
 
 ## Required GitHub configuration
 

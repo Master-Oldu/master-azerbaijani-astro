@@ -8,6 +8,7 @@ const ALLOWED_STATUSES = new Set([
   'send_intent',
   'send_pending',
   'send_uncertain',
+  'send_failed',
   'sent',
 ]);
 
@@ -96,7 +97,24 @@ export function recordLedgerArticle(ledger, guid, entry, now = new Date()) {
   return validateLedger(next);
 }
 
-export function isHistoricalOrProcessed(ledger, guid) {
-  const entry = ledger?.articles?.[guid];
-  return Boolean(entry);
+export function isHistoricalOrProcessed(ledger, guid, articleUrl = guid) {
+  if (!ledger?.articles || typeof ledger.articles !== 'object') return false;
+  if (guid && ledger.articles[guid]) return true;
+
+  const url = articleUrl || guid;
+  return Object.values(ledger.articles).some((entry) => (
+    entry?.guid === guid
+    || entry?.guid === url
+    || entry?.articleUrl === guid
+    || entry?.articleUrl === url
+  ));
+}
+
+export function isOnOrBeforeInitialization(article, ledger) {
+  const initializedAt = Date.parse(ledger?.initializedAt || '');
+  const pubDate = Date.parse(article?.pubDate || '');
+  if (Number.isNaN(initializedAt) || Number.isNaN(pubDate)) {
+    throw new Error('Production state is missing or corrupted.');
+  }
+  return pubDate <= initializedAt;
 }

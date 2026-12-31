@@ -15,8 +15,11 @@ import {
 import { campaignLookupKey } from '../scripts/newsletter/ledger.mjs';
 import { TESTED_ARTICLE_GUID } from '../scripts/newsletter/constants.mjs';
 import { renderNewsletterHtml } from '../scripts/newsletter/html.mjs';
+import { assertProductionCampaignReadyToSend, classifyCampaignDelivery } from '../scripts/newsletter/brevo.mjs';
+import { buildProductionSummary } from '../scripts/newsletter/production-run.mjs';
 
 const execFileAsync = promisify(execFile);
+const INIT_AT = new Date('2026-12-30T18:00:00Z');
 const NOW = new Date('2026-12-31T18:00:00Z');
 const API_KEY = 'test-brevo-key';
 const POSTAL = '123 Market Street, San Francisco, CA 94105';
@@ -42,6 +45,14 @@ const SECOND_ARTICLE = {
   articleUrl: 'https://masterazerbaijani.com/blog/second-new-article/',
   title: 'Second New Article',
   coverImageUrl: 'https://masterazerbaijani.com/images/second-new-article.png',
+};
+const MISSED_HISTORICAL = {
+  guid: 'https://masterazerbaijani.com/blog/missed-historical-article/',
+  title: 'Missed Historical Article',
+  pubDate: 'Tue, 29 Dec 2026 00:00:00 GMT',
+  description: 'This article was published before initialization.',
+  coverImageUrl: 'https://masterazerbaijani.com/images/missed-historical-article.png',
+  articleUrl: 'https://masterazerbaijani.com/blog/missed-historical-article/',
 };
 
 function htmlResponse(html = '<html><body><h1>Published article</h1></body></html>') {
@@ -74,6 +85,7 @@ function createFetch({
   listStatus = 200,
   coverOk = true,
   rssStatus = 200,
+  campaignDetails = {},
 } = {}) {
   const calls = [];
   const fetchImpl = async (url, options = {}) => {
@@ -105,7 +117,13 @@ function createFetch({
     if (href.endsWith('/emailCampaigns') && options.method === 'POST') {
       if (createThrows) throw new Error('socket hang up');
       const payload = JSON.parse(options.body);
-      const created = { id: 21, name: payload.name, status: 'draft', recipients: { lists: [3] } };
+      const created = {
+        id: 21,
+        name: payload.name,
+        status: 'draft',
+        recipients: { lists: [3] },
+        ...campaignDetails,
+      };
       campaigns.push(created);
       return { ok: true, status: 201, async text() { return JSON.stringify({ id: 21 }); } };
     }
@@ -120,7 +138,11 @@ function createFetch({
         ok: true,
         status: 200,
         async text() {
-          return JSON.stringify({ ...current, recipients: { lists: [3] } });
+          return JSON.stringify({
+            ...current,
+            recipients: current.recipients || { lists: [3] },
+            ...campaignDetails,
+          });
         },
       };
     }
@@ -142,7 +164,7 @@ async function initializeWith(dir, fetchImpl, feedItems = [HISTORICAL]) {
     stateDir: dir,
     fetchImpl,
     feedItems,
-    now: NOW,
+    now: INIT_AT,
   });
 }
 
@@ -154,8 +176,17 @@ test('initialization records published articles, excludes the tested article fro
   assert.equal(result.outcome, 'initialized');
   assert.equal(result.campaignsCreated, 0);
   assert.equal(result.emailsSent, 0);
+  assert.equal(result.historicalCount, 1);
   assert.equal(result.testedArticleExcluded, true);
   assert.equal(calls.some((call) => call.url.includes('api.brevo.com')), false);
+
+  const summary = buildProductionSummary(result);
+  assert.ok(summary.includes('Historical articles recorded:'));
+  assert.ok(summary.includes('1'));
+  assert.ok(summary.includes('Tested article excluded:'));
+  assert.ok(summary.includes('Yes'));
+  assert.ok(summary.includes('Recipient delivery count:'));
+  assert.ok(summary.includes('Not reported'));
 
   const ledger = await readLedgerFile(dir);
   assert.equal(ledger.initialized, true);
@@ -249,10 +280,11 @@ test('automatic delivery creates a list 3 campaign and sends it once', async () 
     },
   });
 
-  assert.equal(result.outcome, 'sent');
+  assert.equal(result.outcome, 'queued');
   assert.equal(result.campaignId, 21);
-  assert.equal(result.emailsSent, 1);
-  assert.deepEqual(persisted, ['draft_created', 'send_intent', 'sent']);
+  assert.equal(result.emailsSent, 0);
+  assert.equal(result.brevoStatus, 'queued');
+  assert.deepEqual(persisted, ['draft_created', 'send_intent', 'send_pending']);
   const createCall = mock.calls.find((call) => call.method === 'POST' && call.url.endsWith('/emailCampaigns'));
   assert.deepEqual(createCall.body.recipients, { listIds: [3] });
   assert.equal(createCall.body.name, campaignLookupKey(NEW_ARTICLE.guid));
@@ -268,7 +300,7 @@ test('automatic delivery creates a list 3 campaign and sends it once', async () 
   assert.ok(sendIndex > 0);
 
   const ledger = await readLedgerFile(dir);
-  assert.equal(ledger.articles[NEW_ARTICLE.guid].status, 'sent');
+  assert.equal(ledger.articles[NEW_ARTICLE.guid].status, 'send_pending');
   assert.equal(ledger.articles[NEW_ARTICLE.guid].campaignId, 21);
   assert.ok(ledger.articles[NEW_ARTICLE.guid].updatedAt);
 
@@ -280,7 +312,22 @@ test('automatic delivery creates a list 3 campaign and sends it once', async () 
     feedItems: [HISTORICAL, NEW_ARTICLE],
     now: NOW,
   });
-  assert.equal(second.outcome, 'no_new_article');
+  assert.equal(second.outcome, 'queued');
+  assert.equal(second.emailsSent, 0);
+  assert.equal(mock.calls.filter((call) => call.url.includes('/sendNow')).length, 1);
+
+  mock.campaigns[0].status = 'sent';
+  const third = await runProductionCycle({
+    mode: 'production',
+    stateDir: dir,
+    env: productionEnv(),
+    fetchImpl: mock.fetchImpl,
+    feedItems: [HISTORICAL, NEW_ARTICLE],
+    now: NOW,
+  });
+  assert.equal(third.outcome, 'sent');
+  assert.equal(third.emailsSent, 0);
+  assert.equal((await readLedgerFile(dir)).articles[NEW_ARTICLE.guid].status, 'sent');
   assert.equal(mock.calls.filter((call) => call.url.includes('/sendNow')).length, 1);
 });
 
@@ -430,9 +477,125 @@ test('a leftover draft campaign can resume without creating a second campaign', 
     now: NOW,
   });
 
-  assert.equal(result.outcome, 'sent');
+  assert.equal(result.outcome, 'queued');
   assert.equal(mock.calls.filter((call) => call.method === 'POST' && call.url.endsWith('/emailCampaigns')).length, 0);
   assert.equal(mock.calls.filter((call) => call.url.includes('/sendNow')).length, 1);
+});
+
+test('articles published on or before initialization are never sent', async () => {
+  const dir = await stateDir();
+  const mock = createFetch();
+  await initializeWith(dir, mock.fetchImpl);
+  const result = await runProductionCycle({
+    mode: 'production',
+    stateDir: dir,
+    env: productionEnv(),
+    fetchImpl: mock.fetchImpl,
+    feedItems: [HISTORICAL, MISSED_HISTORICAL],
+    now: NOW,
+  });
+  assert.equal(result.outcome, 'no_new_article');
+  assert.equal(mock.calls.some((call) => call.url.includes('/sendNow')), false);
+});
+
+test('a matching canonical URL blocks duplicate delivery even if the GUID differs', async () => {
+  const dir = await stateDir();
+  const mock = createFetch();
+  await initializeWith(dir, mock.fetchImpl);
+  let ledger = await readLedgerFile(dir);
+  ledger = recordLedgerArticle(ledger, 'https://masterazerbaijani.com/blog/legacy-guid/', {
+    status: 'historical_skipped',
+    title: NEW_ARTICLE.title,
+    articleUrl: NEW_ARTICLE.articleUrl,
+    campaignId: null,
+  }, INIT_AT);
+  await writeLedgerFile(dir, ledger);
+
+  const result = await runProductionCycle({
+    mode: 'production',
+    stateDir: dir,
+    env: productionEnv(),
+    fetchImpl: mock.fetchImpl,
+    feedItems: [HISTORICAL, NEW_ARTICLE],
+    now: NOW,
+  });
+  assert.equal(result.outcome, 'no_new_article');
+  assert.equal(mock.calls.some((call) => call.url.includes('api.brevo.com')), false);
+});
+
+test('sendNow is refused unless the live campaign targets only list 3 as a draft', async () => {
+  for (const campaignDetails of [
+    { recipients: { lists: [3, 9] } },
+    { recipients: { lists: [3], segments: [12] } },
+    { name: 'blog-newsletter:wrong' },
+    { status: 'queued' },
+    { scheduledAt: '2026-12-31T20:00:00Z' },
+    { recipients: null },
+  ]) {
+    const dir = await stateDir();
+    await initializeWith(dir, createFetch().fetchImpl);
+    const mock = createFetch({ campaignDetails });
+    await assert.rejects(
+      () => runProductionCycle({
+        mode: 'production',
+        stateDir: dir,
+        env: productionEnv(),
+        fetchImpl: mock.fetchImpl,
+        feedItems: [HISTORICAL, NEW_ARTICLE],
+        now: NOW,
+      }),
+      /list 3|segments|campaign name|draft immediately|separate schedule|recipients are missing/,
+    );
+    assert.equal(mock.calls.some((call) => call.url.includes('/sendNow')), false);
+  }
+});
+
+test('processing and failed Brevo statuses are tracked without reporting recipient counts', async () => {
+  assert.deepEqual(classifyCampaignDelivery({ status: 'queued' }), { kind: 'queued', status: 'queued' });
+  assert.deepEqual(classifyCampaignDelivery({ status: 'in_process' }), { kind: 'processing', status: 'in_process' });
+  assert.deepEqual(classifyCampaignDelivery({ status: 'sent' }), { kind: 'sent', status: 'sent' });
+  assert.deepEqual(classifyCampaignDelivery({ status: 'cancelled' }), { kind: 'failed', status: 'cancelled' });
+  assert.equal(classifyCampaignDelivery({ status: 'in_review' }).kind, 'uncertain');
+
+  const dir = await stateDir();
+  const mock = createFetch({ campaignStatusAfterSend: 'in_process' });
+  await initializeWith(dir, mock.fetchImpl);
+  const processing = await runProductionCycle({
+    mode: 'production',
+    stateDir: dir,
+    env: productionEnv(),
+    fetchImpl: mock.fetchImpl,
+    feedItems: [HISTORICAL, NEW_ARTICLE],
+    now: NOW,
+  });
+  assert.equal(processing.outcome, 'processing');
+  assert.equal(processing.emailsSent, 0);
+  assert.equal((await readLedgerFile(dir)).articles[NEW_ARTICLE.guid].status, 'send_pending');
+
+  mock.campaigns[0].status = 'cancelled';
+  await assert.rejects(
+    () => runProductionCycle({
+      mode: 'production',
+      stateDir: dir,
+      env: productionEnv(),
+      fetchImpl: mock.fetchImpl,
+      feedItems: [HISTORICAL, NEW_ARTICLE],
+      now: NOW,
+    }),
+    /failed with status cancelled/,
+  );
+  assert.equal((await readLedgerFile(dir)).articles[NEW_ARTICLE.guid].status, 'send_failed');
+  assert.equal(mock.calls.filter((call) => call.url.includes('/sendNow')).length, 1);
+});
+
+test('strict campaign validation fails closed on missing recipient details', () => {
+  assert.throws(
+    () => assertProductionCampaignReadyToSend({
+      name: campaignLookupKey(NEW_ARTICLE.guid),
+      status: 'draft',
+    }, campaignLookupKey(NEW_ARTICLE.guid)),
+    /recipients are missing/,
+  );
 });
 
 test('production dry-run does not call Brevo or send email', async () => {
