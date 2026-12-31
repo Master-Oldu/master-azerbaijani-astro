@@ -313,7 +313,7 @@ export async function runNewsletter(options = {}) {
   if (mode === 'dry-run') return runDryRun(options);
   if (mode === 'test') return runTestDelivery(options);
   if (mode === 'production') {
-    await sendCampaignNow();
+    throw new Error('Use the production newsletter workflow for automatic delivery.');
   }
   throw new Error(`Unsupported newsletter mode: ${mode}`);
 }

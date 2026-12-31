@@ -1,0 +1,109 @@
+name: Automatic Blog Newsletter
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Manual execution mode
+        type: choice
+        options:
+          - dry-run
+          - initialize
+        default: dry-run
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: newsletter-production
+  cancel-in-progress: false
+
+jobs:
+  newsletter-production:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Resolve execution mode
+        id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "schedule" ]; then
+            echo "value=production" >> "$GITHUB_OUTPUT"
+          elif [ "${DISPATCH_MODE}" = "dry-run" ] || [ "${DISPATCH_MODE}" = "initialize" ]; then
+            echo "value=${DISPATCH_MODE}" >> "$GITHUB_OUTPUT"
+          else
+            echo "Manual mode must be dry-run or initialize."
+            exit 1
+          fi
+
+      - name: Run newsletter and subscription tests
+        run: node --test tests/newsletter.test.mjs tests/newsletter-delivery.test.mjs tests/newsletter-workflow.test.mjs tests/newsletter-production.test.mjs tests/subscribe.test.mjs
+
+      - name: Prepare durable production state
+        env:
+          NEWSLETTER_MODE: ${{ steps.mode.outputs.value }}
+          NEWSLETTER_AUTOMATION_ENABLED: ${{ vars.NEWSLETTER_AUTOMATION_ENABLED }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin newsletter-production-state >/dev/null 2>&1; then
+            git fetch origin newsletter-production-state
+            git worktree add -B newsletter-production-state .newsletter-state origin/newsletter-production-state
+          elif [ "${NEWSLETTER_MODE}" = "initialize" ]; then
+            git worktree add --detach .newsletter-state HEAD
+            git -C .newsletter-state checkout --orphan newsletter-production-state
+            git -C .newsletter-state rm -rf . >/dev/null 2>&1 || true
+            find .newsletter-state -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          elif [ "${NEWSLETTER_MODE}" = "production" ] && [ "$(printf '%s' "${NEWSLETTER_AUTOMATION_ENABLED}" | tr '[:upper:]' '[:lower:]')" != "true" ]; then
+            mkdir -p .newsletter-state
+          else
+            echo "Production state branch newsletter-production-state is missing."
+            {
+              echo "## Automatic Blog Newsletter"
+              echo "- **Outcome:** failed"
+              echo "- **Failure:** Production state is missing or corrupted."
+              echo "- **Actionable cause:** Run the workflow manually with mode initialize before enabling automation."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Run production newsletter cycle
+        env:
+          NEWSLETTER_MODE: ${{ steps.mode.outputs.value }}
+          NEWSLETTER_STATE_DIR: ${{ github.workspace }}/.newsletter-state
+          NEWSLETTER_AUTOMATION_ENABLED: ${{ vars.NEWSLETTER_AUTOMATION_ENABLED }}
+          NEWSLETTER_FOOTER_LOCATION: ${{ vars.NEWSLETTER_FOOTER_LOCATION }}
+          NEWSLETTER_POSTAL_ADDRESS: ${{ secrets.NEWSLETTER_POSTAL_ADDRESS }}
+          BREVO_API_KEY: ${{ steps.mode.outputs.value == 'production' && secrets.BREVO_API_KEY || '' }}
+        run: |
+          set -euo pipefail
+          node scripts/newsletter/production-run.mjs --mode "${NEWSLETTER_MODE}" --state-dir "${NEWSLETTER_STATE_DIR}"
+
+      - name: Report workflow failure
+        if: failure()
+        run: |
+          {
+            echo "## Automatic Blog Newsletter"
+            echo "- **Outcome:** failed"
+            echo "- **Actionable cause:** Inspect the failed step. Uncertain sends are not retried automatically."
+          } >> "$GITHUB_STEP_SUMMARY"

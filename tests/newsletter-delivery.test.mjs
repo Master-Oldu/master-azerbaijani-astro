@@ -426,9 +426,9 @@ test('missing or multiple test addresses never fall back to a Brevo list', async
   assert.equal(mock.calls.length, 0);
 });
 
-test('production mode and sendNow remain disabled', async () => {
-  await assert.rejects(() => runNewsletter({ mode: 'production' }), /disabled in this phase/);
-  await assert.rejects(() => sendCampaignNow(), /disabled in this phase/);
+test('test CLI rejects production mode and sendNow requires campaign details', async () => {
+  await assert.rejects(() => runNewsletter({ mode: 'production' }), /production newsletter workflow/);
+  await assert.rejects(() => sendCampaignNow(), /API key and campaign ID/);
 });
 
 test('secret values are redacted from error text', () => {

@@ -30,7 +30,11 @@ export function buildPreviewText(article) {
   return article?.title ? String(article.title).trim() : '';
 }
 
-export function renderNewsletterHtml(article, { now = new Date(), footerLocation = getFooterLocation() } = {}) {
+export function renderNewsletterHtml(article, {
+  now = new Date(),
+  footerLocation = getFooterLocation(),
+  postalAddress = '',
+} = {}) {
   const title = escapeHtml(article.title);
   const excerpt = escapeHtml(article.description);
   const articleUrl = escapeHtml(article.articleUrl);
@@ -39,6 +43,7 @@ export function renderNewsletterHtml(article, { now = new Date(), footerLocation
   const previewText = escapeHtml(buildPreviewText(article));
   const year = now.getUTCFullYear();
   const location = escapeHtml(footerLocation);
+  const postal = postalAddress ? escapeHtml(postalAddress) : '';
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -101,6 +106,7 @@ export function renderNewsletterHtml(article, { now = new Date(), footerLocation
               <div style="font-weight:bold;margin-bottom:8px;">${escapeHtml(SENDER_NAME)}</div>
               <div>${escapeHtml(FOOTER_DESCRIPTION)}</div>
               <div style="margin-top:8px;">${location}</div>
+              ${postal ? `<div style="margin-top:8px;">${postal}</div>` : ''}
               <div style="margin-top:8px;"><a href="${escapeHtml(SITE_ORIGIN)}/" style="color:${BRAND.goldSoft};text-decoration:underline;">masterazerbaijani.com</a></div>
               <div style="margin-top:8px;"><a href="mailto:${escapeHtml(SENDER_EMAIL)}" style="color:${BRAND.goldSoft};text-decoration:underline;">${escapeHtml(SENDER_EMAIL)}</a></div>
               <div style="margin-top:12px;">
