@@ -1,5 +1,5 @@
 import { fetchRssFeed } from './rss.mjs';
-import { validateArticle } from './validate.mjs';
+import { validateArticle, validateHistoricalArticle } from './validate.mjs';
 import { verifyArticlePublished } from './publish-check.mjs';
 import { verifyCoverImage } from './cover-check.mjs';
 import {
@@ -55,11 +55,11 @@ async function loadPublishedArticles({ feedItems, fetchImpl, now, failOnInvalid 
   const published = [];
 
   for (const item of items) {
-    const validation = validateArticle(item, { now });
+    const validation = validateHistoricalArticle(item, { now });
     if (!validation.ok) {
       const future = validation.errors.includes('Article publication date is still in the future.');
       if (failOnInvalid && !future) {
-        throw new Error(`Invalid article data during initialization for ${item.guid || 'unknown article'}: ${validation.errors.join('; ')}`);
+        throw new Error(`Invalid article identity during initialization for ${item.guid || 'unknown article'}: ${validation.errors.join('; ')}`);
       }
       continue;
     }
@@ -120,27 +120,33 @@ async function findEligibleArticles({ ledger, feedItems, fetchImpl, now, resumeG
   const skipped = [];
 
   for (const item of items) {
-    const validation = validateArticle(item, { now });
-    if (!validation.ok) {
-      const future = validation.errors.includes('Article publication date is still in the future.');
-      if (!future && !isHistoricalOrProcessed(ledger, validation.article?.guid || item.guid, validation.article?.articleUrl || item.articleUrl)) {
-        throw new Error(`Invalid article data for ${item.guid || 'unknown article'}: ${validation.errors.join('; ')}`);
+    const identity = validateHistoricalArticle(item, { now });
+    if (!identity.ok) {
+      const future = identity.errors.includes('Article publication date is still in the future.');
+      if (!future && !isHistoricalOrProcessed(ledger, identity.article?.guid || item.guid, identity.article?.articleUrl || item.articleUrl)) {
+        throw new Error(`Invalid article identity for ${item.guid || 'unknown article'}: ${identity.errors.join('; ')}`);
       }
-      skipped.push({ guid: item.guid, reason: validation.errors.join('; ') });
+      skipped.push({ guid: item.guid, reason: identity.errors.join('; ') });
       continue;
     }
 
-    const article = validation.article;
-    if (article.guid !== resumeGuid) {
-      if (isHistoricalOrProcessed(ledger, article.guid, article.articleUrl)) {
-        skipped.push({ guid: article.guid, reason: 'already_recorded' });
+    if (identity.article.guid !== resumeGuid) {
+      if (isHistoricalOrProcessed(ledger, identity.article.guid, identity.article.articleUrl)) {
+        skipped.push({ guid: identity.article.guid, reason: 'already_recorded' });
         continue;
       }
-      if (isOnOrBeforeInitialization(article, ledger)) {
-        skipped.push({ guid: article.guid, reason: 'published_on_or_before_initialization' });
+      if (isOnOrBeforeInitialization(identity.article, ledger)) {
+        skipped.push({ guid: identity.article.guid, reason: 'published_on_or_before_initialization' });
         continue;
       }
     }
+
+    const validation = validateArticle(item, { now });
+    if (!validation.ok) {
+      throw new Error(`Invalid article data for ${identity.article.guid}: ${validation.errors.join('; ')}`);
+    }
+
+    const article = validation.article;
 
     const publication = await verifyArticlePublished(article.articleUrl, fetchImpl);
     if (!publication.published) {

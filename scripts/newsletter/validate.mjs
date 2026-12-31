@@ -38,6 +38,46 @@ export function parsePublicationDate(value) {
   return date;
 }
 
+export function validateHistoricalArticle(article, { now = new Date() } = {}) {
+  const errors = [];
+  if (!article || typeof article !== 'object') {
+    return { ok: false, errors: ['Article data is missing.'] };
+  }
+
+  const guid = typeof article.guid === 'string' ? article.guid.trim() : '';
+  const title = typeof article.title === 'string' ? article.title.trim() : '';
+  const description = typeof article.description === 'string' ? article.description.trim() : '';
+  const articleUrl = typeof article.articleUrl === 'string' ? article.articleUrl.trim() : '';
+  const coverImageUrl = typeof article.coverImageUrl === 'string' ? article.coverImageUrl.trim() : '';
+  const pubDate = parsePublicationDate(article.pubDate);
+
+  if (!guid) errors.push('GUID is missing.');
+  else if (!isValidArticleUrl(guid)) errors.push('GUID is invalid.');
+  if (!article.pubDate) errors.push('Publication date is missing.');
+  else if (!pubDate) errors.push('Publication date is invalid.');
+  if (!articleUrl) errors.push('Article URL is missing.');
+  else if (!isValidArticleUrl(articleUrl)) errors.push('Article URL is invalid.');
+  if (guid && articleUrl && guid !== articleUrl) {
+    errors.push('GUID does not match the article URL.');
+  }
+  if (pubDate && pubDate.getTime() > now.getTime()) {
+    errors.push('Article publication date is still in the future.');
+  }
+
+  return {
+    ok: errors.length === 0,
+    errors,
+    article: {
+      guid,
+      title,
+      description,
+      pubDate: pubDate ? pubDate.toISOString() : '',
+      articleUrl,
+      coverImageUrl,
+    },
+  };
+}
+
 export function validateArticle(article, { now = new Date() } = {}) {
   const errors = [];
   if (!article || typeof article !== 'object') {
