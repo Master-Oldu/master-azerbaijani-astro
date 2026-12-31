@@ -1,0 +1,126 @@
+name: Test Blog Newsletter
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Execution mode
+        type: choice
+        options:
+          - dry-run
+          - test
+        default: dry-run
+        required: true
+      slug:
+        description: Published article slug
+        type: string
+        default: planning-your-next-chapter-where-to-take-your-azerbaijani-in-2027
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: newsletter-test
+  cancel-in-progress: false
+
+jobs:
+  newsletter-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate workflow inputs
+        env:
+          NEWSLETTER_MODE: ${{ inputs.mode }}
+          NEWSLETTER_SLUG: ${{ inputs.slug }}
+        run: |
+          set -euo pipefail
+          case "${NEWSLETTER_MODE}" in
+            dry-run|test) ;;
+            *)
+              echo "Execution mode must be dry-run or test."
+              {
+                echo "## Test Blog Newsletter"
+                echo "- **Failure:** Execution mode must be dry-run or test."
+                echo "- **Actionable cause:** Re-run the workflow and choose dry-run or test."
+                echo "- **Production delivery:** Disabled"
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+              ;;
+          esac
+          if [ -z "${NEWSLETTER_SLUG}" ]; then
+            echo "Article slug is missing."
+            {
+              echo "## Test Blog Newsletter"
+              echo "- **Failure:** Article slug is missing."
+              echo "- **Actionable cause:** Provide a published article slug and retry."
+              echo "- **Production delivery:** Disabled"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if ! printf '%s' "${NEWSLETTER_SLUG}" | grep -Eq '^[a-z0-9]+(-[a-z0-9]+)*$'; then
+            echo "Article slug is invalid."
+            {
+              echo "## Test Blog Newsletter"
+              echo "- **Failure:** Article slug is invalid."
+              echo "- **Actionable cause:** Use a lowercase slug with letters, numbers, and hyphens only."
+              echo "- **Production delivery:** Disabled"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Run newsletter and subscription tests
+        run: node --test tests/newsletter.test.mjs tests/newsletter-delivery.test.mjs tests/newsletter-workflow.test.mjs tests/subscribe.test.mjs
+
+      - name: Run dry-run newsletter generation
+        if: inputs.mode == 'dry-run'
+        env:
+          NEWSLETTER_MODE: ${{ inputs.mode }}
+          NEWSLETTER_SLUG: ${{ inputs.slug }}
+        run: |
+          set -euo pipefail
+          node scripts/newsletter/run.mjs --mode "${NEWSLETTER_MODE}" --slug "${NEWSLETTER_SLUG}"
+
+      - name: Run controlled Brevo test delivery
+        if: inputs.mode == 'test'
+        env:
+          NEWSLETTER_MODE: ${{ inputs.mode }}
+          NEWSLETTER_SLUG: ${{ inputs.slug }}
+          BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
+          BREVO_TEST_EMAIL: ${{ secrets.BREVO_TEST_EMAIL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${BREVO_API_KEY:-}" ]; then
+            echo "BREVO_API_KEY is missing or empty. Add the repository secret and retry."
+            {
+              echo "## Test Blog Newsletter"
+              echo "- **Execution mode:** test"
+              echo "- **Failure:** BREVO_API_KEY is missing or empty."
+              echo "- **Actionable cause:** Add the BREVO_API_KEY repository secret and retry."
+              echo "- **Production delivery:** Disabled"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if [ -z "${BREVO_TEST_EMAIL:-}" ]; then
+            echo "BREVO_TEST_EMAIL is missing or empty. Add the repository secret and retry."
+            {
+              echo "## Test Blog Newsletter"
+              echo "- **Execution mode:** test"
+              echo "- **Failure:** BREVO_TEST_EMAIL is missing or empty."
+              echo "- **Actionable cause:** Add one BREVO_TEST_EMAIL repository secret and retry."
+              echo "- **Production delivery:** Disabled"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          node scripts/newsletter/run.mjs --mode "${NEWSLETTER_MODE}" --slug "${NEWSLETTER_SLUG}"
