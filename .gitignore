@@ -25,3 +25,6 @@ pnpm-debug.log*
 
 # local newsletter previews
 tmp/
+
+# local checkout of durable production newsletter state
+.newsletter-state/

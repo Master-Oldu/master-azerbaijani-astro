@@ -133,7 +133,9 @@ test('newsletter test workflow is manual, least-privilege, and secret-safe', asy
   assert.ok(workflow.includes('contents: read'));
   assert.ok(workflow.includes('group: newsletter-test'));
   assert.ok(workflow.includes('cancel-in-progress: false'));
-  assert.ok(workflow.includes('node --test tests/newsletter.test.mjs tests/newsletter-delivery.test.mjs tests/newsletter-workflow.test.mjs tests/subscribe.test.mjs'));
+  assert.ok(workflow.includes('node --test tests/newsletter.test.mjs tests/newsletter-delivery.test.mjs tests/newsletter-workflow.test.mjs tests/newsletter-production.test.mjs tests/subscribe.test.mjs'));
+  assert.ok(workflow.includes('actions/checkout@v7'));
+  assert.ok(workflow.includes('actions/setup-node@v7'));
   assert.ok(workflow.indexOf('Run newsletter and subscription tests') < workflow.indexOf('Run controlled Brevo test delivery'));
   assert.ok(workflow.includes('BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}'));
   assert.ok(workflow.includes('BREVO_TEST_EMAIL: ${{ secrets.BREVO_TEST_EMAIL }}'));

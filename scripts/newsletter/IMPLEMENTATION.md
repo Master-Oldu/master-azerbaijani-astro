@@ -1,111 +1,78 @@
 # Master Azerbaijani newsletter automation
 
-The production objective is fully automatic newsletter delivery whenever a new blog article is published. Manual approval will not be required for future production campaigns.
+The production objective is fully automatic newsletter delivery whenever a new blog article is published. Manual approval is not required for production campaigns.
 
-This phase implements HTML generation and **test delivery only**. It does not send production campaigns, does not attach list 3, and does not enable scheduled automation.
+## Workflows
 
-## GitHub Actions test workflow
+### Test Blog Newsletter
 
-`.github/workflows/newsletter-test.yml` is named **Test Blog Newsletter**. It runs only from manual `workflow_dispatch`.
+`.github/workflows/newsletter-test.yml` remains the manual test workflow. It can dry-run or send one Brevo test email. It never targets list 3.
 
-- Default mode: `dry-run`
-- Optional mode: `test`
-- Default slug: `planning-your-next-chapter-where-to-take-your-azerbaijani-in-2027`
-- Tests run before any delivery step
-- `BREVO_API_KEY` and `BREVO_TEST_EMAIL` are provided only to the test-mode step
-- Concurrency group `newsletter-test` prevents overlapping runs
-- GitHub-hosted runners are ephemeral, so campaign reuse depends on the Brevo campaign name `blog-newsletter-test:<guid>`, not on local lock or ledger files
+### Automatic Blog Newsletter
 
-Do not trigger this workflow until a live test is explicitly approved. Production automation remains disabled.
+`.github/workflows/newsletter-production.yml` runs every 6 hours at minute 17 and can be started manually for `dry-run` or `initialize`.
 
-## Current modes
+Scheduled production delivery stays off until the repository variable `NEWSLETTER_AUTOMATION_ENABLED` is set to `true`.
 
-### dry-run
+## Durable state
 
-```bash
-node scripts/newsletter/run.mjs --mode dry-run --slug planning-your-next-chapter-where-to-take-your-azerbaijani-in-2027
-```
+Production state is stored on the git branch `newsletter-production-state` in `ledger.json`. This persists across GitHub-hosted runners without a new paid service. Local files and Actions cache are not the source of truth.
 
-- Fetches the live RSS feed and verifies the article page is published.
-- Writes newsletter HTML locally.
-- Makes no Brevo API calls.
-- Does not mark the article as processed for production.
+Each article record stores the GUID, canonical URL, campaign ID, status, and timestamps.
 
-### test
+## One-time initialization
 
-```bash
-node scripts/newsletter/run.mjs --mode test --slug planning-your-next-chapter-where-to-take-your-azerbaijani-in-2027
-```
+Manual mode `initialize`:
 
-Required environment variables:
+1. Fetches the live RSS feed.
+2. Records every currently published article as `historical_skipped`.
+3. Marks the December 30 tested article as excluded from automatic delivery.
+4. Persists `initializedAt` as an eligibility cutoff.
+5. Creates and sends no campaigns.
+6. Refuses to run again after initialization succeeds.
+7. Reports `historicalCount` and `testedArticleExcluded` in the GitHub Actions summary.
+
+After activation, missing or corrupted state fails the run and sends nothing.
+
+## Automatic delivery
+
+For one eligible new article the workflow:
+
+1. Verifies the article page and cover image.
+2. Generates the branded newsletter with the postal address and `{{ unsubscribe }}`.
+3. Reconciles any existing Brevo campaign named `blog-newsletter:<guid>`.
+4. Creates a campaign targeting list 3 if needed.
+5. Persists send intent on the state branch.
+6. Calls `POST /v3/emailCampaigns/{campaignId}/sendNow`.
+7. Immediately before `sendNow`, verifies the live campaign is named `blog-newsletter:<guid>`, targets exactly list 3, has no segments, is still a draft, and has no separate schedule.
+8. Records queued or `in_process` campaigns as pending until Brevo reports `sent`.
+
+An article is eligible only when its GUID and canonical URL are unrecorded and its publication date is after `initializedAt`.
+
+If more than one new article is eligible, the run fails and sends nothing.
+
+Queued or processing campaigns are reconciled on later runs without calling `sendNow` again. Failed, cancelled, or uncertain campaigns are reported and not retried. Recipient delivery counts are not reported without Brevo statistics.
+
+## Required GitHub configuration
+
+Secrets:
 
 - `BREVO_API_KEY`
-- `BREVO_TEST_EMAIL`
+- `NEWSLETTER_POSTAL_ADDRESS`
 
-Behavior:
+Variables:
 
-- Requires exactly one valid test address. Missing, empty, invalid, or multiple addresses are rejected.
-- Never defaults to the Brevo test list or production list 3.
-- Creates a draft campaign with no production recipients.
-- Sends only through `POST /v3/emailCampaigns/{campaignId}/sendTest` with `emailTo` set to the single configured address.
-- Never calls `sendNow`.
-- Does not write the production ledger, so the December 30 article can be tested without being marked processed.
+- `NEWSLETTER_AUTOMATION_ENABLED` — leave unset or `false` until activation
+- `NEWSLETTER_FOOTER_LOCATION` — optional, defaults to `San Francisco, CA`
 
-Campaign identity for tests: `blog-newsletter-test:<guid>`.
+`BREVO_TEST_EMAIL` remains required only for the manual test workflow.
 
-## Newsletter content
+## Activation sequence
 
-- Sender: Master Azerbaijani `<hello@masterazerbaijani.com>`
-- Subject: `New on the Master Azerbaijani Blog 🇦🇿`
-- Preview text: the article title
-- Footer description: `Learn Azerbaijani with lessons, stories, and practical tips from a native speaker.`
-- Footer location: `San Francisco, CA` by default, overridable with `NEWSLETTER_FOOTER_LOCATION`
-- Copyright year: current UTC year
-- Unsubscribe link: `{{ unsubscribe }}`
-- Article, logo, and cover URLs are absolute `https://masterazerbaijani.com/...` URLs
+1. Merge the production workflow only after review.
+2. Add `NEWSLETTER_POSTAL_ADDRESS`.
+3. Manually run **Automatic Blog Newsletter** with mode `initialize`.
+4. Manually run mode `dry-run` and confirm that either no new article is ready or the next published article would be selected.
+5. Set `NEWSLETTER_AUTOMATION_ENABLED` to `true`.
 
-Previews and test sends may use the city and state only. Future production campaigns must include a complete physical postal address before delivery to subscribers. Configure that address later with `NEWSLETTER_POSTAL_ADDRESS` and render it in the footer. Do not send list 3 campaigns until that address is present.
-
-## Duplicate, overlap, and failure protection
-
-- A local lock file prevents overlapping CLI runs on one machine.
-- GitHub Actions uses workflow concurrency because runner-local lock and state files do not persist.
-- Test campaigns are looked up by the stable name `blog-newsletter-test:<guid>` before create.
-- If create or sendTest returns a network error, timeout, 5xx, or an unreadable success body, the run treats the result as uncertain.
-- Uncertain create: look up the campaign by name. If found, reuse it. If not found, fail and do not retry create.
-- Uncertain sendTest: record `send_uncertain` and do not retry send.
-- Authentication failures, invalid recipients, and rate limits fail immediately without retrying create or send.
-
-## Future fully automated production workflow
-
-When production automation is enabled later:
-
-1. A scheduled job detects newly published RSS articles after the site rebuild.
-2. On first enable, every current GUID is recorded as `historical_skipped`. Those articles never generate campaigns.
-3. Future, unpublished, invalid, and already processed GUIDs are skipped.
-4. Each remaining article creates at most one campaign named `blog-newsletter:<guid>`.
-5. The campaign is attached to production list **3**.
-6. The campaign is sent automatically. Manual approval is not required.
-7. The production ledger is updated only after a confirmed create or send outcome.
-8. Duplicate checks use both the persistent ledger and a Brevo lookup by campaign name.
-9. Failures notify the operator and leave the GUID unsent unless Brevo confirms the campaign state.
-10. Uncertain create or send responses are recovered by lookup. They are never retried blindly.
-
-Production sending remains unimplemented in this phase.
-
-## GitHub configuration for later production automation
-
-Repository secrets:
-
-- `BREVO_API_KEY` — campaign-capable key; never log the value
-- `BREVO_TEST_EMAIL` — only for explicit test runs
-- `NEWSLETTER_POSTAL_ADDRESS` — required before list 3 delivery
-
-Repository variables or code constants:
-
-- Sender name: `Master Azerbaijani`
-- Sender email: `hello@masterazerbaijani.com`
-- Production list ID: `3`
-- Footer location default: `San Francisco, CA`
-
-The future workflow must use `concurrency` so two runs cannot create or send the same campaign.
+Do not enable automation before initialization succeeds.

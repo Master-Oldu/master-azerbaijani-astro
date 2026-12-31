@@ -29,10 +29,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -81,7 +81,7 @@ jobs:
           fi
 
       - name: Run newsletter and subscription tests
-        run: node --test tests/newsletter.test.mjs tests/newsletter-delivery.test.mjs tests/newsletter-workflow.test.mjs tests/subscribe.test.mjs
+        run: node --test tests/newsletter.test.mjs tests/newsletter-delivery.test.mjs tests/newsletter-workflow.test.mjs tests/newsletter-production.test.mjs tests/subscribe.test.mjs
 
       - name: Run dry-run newsletter generation
         if: inputs.mode == 'dry-run'
