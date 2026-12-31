@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { parseRssFeed } from '../scripts/newsletter/rss.mjs';
-import { validateArticle, isValidArticleUrl, isValidCoverImageUrl } from '../scripts/newsletter/validate.mjs';
+import { validateArticle, validateHistoricalArticle, isValidArticleUrl, isValidCoverImageUrl } from '../scripts/newsletter/validate.mjs';
 import { isComingSoonHtml, verifyArticlePublished } from '../scripts/newsletter/publish-check.mjs';
 import { evaluateArticle, detectNewsletterCandidates } from '../scripts/newsletter/detect.mjs';
 import { renderNewsletterHtml, assertNewsletterHtml, buildPreviewText, buildNewsletterSubject } from '../scripts/newsletter/html.mjs';
@@ -51,6 +51,25 @@ test('RSS parsing extracts GUID, title, date, description, cover, and article UR
 test('RSS parsing rejects empty or malformed feeds', () => {
   assert.throws(() => parseRssFeed(''), /empty/);
   assert.throws(() => parseRssFeed('<html></html>'), /rss channel/);
+});
+
+test('historical identity validation ignores presentation metadata', () => {
+  const historical = validateHistoricalArticle({
+    ...validArticle,
+    title: '',
+    description: '',
+    coverImageUrl: 'https://masterazerbaijani.com/assets/products/poster.png',
+  }, { now: NOW });
+  assert.equal(historical.ok, true);
+
+  const missingIdentity = validateHistoricalArticle({
+    title: 'Only a title',
+    coverImageUrl: validArticle.coverImageUrl,
+  }, { now: NOW });
+  assert.equal(missingIdentity.ok, false);
+  assert.ok(missingIdentity.errors.includes('GUID is missing.'));
+  assert.ok(missingIdentity.errors.includes('Article URL is missing.'));
+  assert.ok(missingIdentity.errors.includes('Publication date is missing.'));
 });
 
 test('missing or invalid article data is rejected', () => {

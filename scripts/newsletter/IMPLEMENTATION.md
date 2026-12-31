@@ -25,8 +25,9 @@ Each article record stores the GUID, canonical URL, campaign ID, status, and tim
 Manual mode `initialize`:
 
 1. Fetches the live RSS feed.
-2. Records every currently published article as `historical_skipped`.
+2. Records every currently published article as `historical_skipped` using GUID, canonical URL, and publication date.
 3. Marks the December 30 tested article as excluded from automatic delivery.
+   Missing or invalid cover images, excerpts, or other presentation metadata do not block historical initialization.
 4. Persists `initializedAt` as an eligibility cutoff.
 5. Creates and sends no campaigns.
 6. Refuses to run again after initialization succeeds.

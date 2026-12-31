@@ -199,6 +199,86 @@ test('initialization records published articles, excludes the tested article fro
   );
 });
 
+test('initialization records historical articles with invalid presentation metadata', async () => {
+  const dir = await stateDir();
+  const historicalWithoutCover = {
+    ...HISTORICAL,
+    guid: 'https://masterazerbaijani.com/blog/learning-azerbaijani-as-adult/',
+    articleUrl: 'https://masterazerbaijani.com/blog/learning-azerbaijani-as-adult/',
+    title: 'Learning Azerbaijani as an Adult: What to Expect',
+    description: '',
+    coverImageUrl: 'https://masterazerbaijani.com/assets/products/poster.png',
+    pubDate: 'Fri, 30 Jan 2026 00:00:00 GMT',
+  };
+  const result = await initializeWith(dir, createFetch().fetchImpl, [HISTORICAL, historicalWithoutCover]);
+  assert.equal(result.outcome, 'initialized');
+  assert.equal(result.historicalCount, 2);
+  assert.equal(result.testedArticleExcluded, true);
+
+  const ledger = await readLedgerFile(dir);
+  assert.equal(ledger.articles[historicalWithoutCover.guid].status, 'historical_skipped');
+  assert.equal(ledger.articles[historicalWithoutCover.guid].articleUrl, historicalWithoutCover.articleUrl);
+  assert.equal(ledger.articles[TESTED_ARTICLE_GUID].excludedReason, 'already_tested');
+});
+
+test('a new article with an invalid cover still fails production delivery', async () => {
+  const dir = await stateDir();
+  const mock = createFetch();
+  await initializeWith(dir, mock.fetchImpl);
+  await assert.rejects(
+    () => runProductionCycle({
+      mode: 'production',
+      stateDir: dir,
+      env: productionEnv(),
+      fetchImpl: mock.fetchImpl,
+      feedItems: [HISTORICAL, {
+        ...NEW_ARTICLE,
+        coverImageUrl: 'https://masterazerbaijani.com/assets/products/poster.png',
+      }],
+      now: NOW,
+    }),
+    /Cover image URL is invalid/,
+  );
+  assert.equal(mock.calls.some((call) => call.url.includes('/sendNow')), false);
+});
+
+test('initialization still fails when a historical article is missing identity fields', async () => {
+  const dir = await stateDir();
+  await assert.rejects(
+    () => initializeWith(dir, createFetch().fetchImpl, [{
+      ...HISTORICAL,
+      guid: '',
+    }]),
+    /Invalid article identity during initialization/,
+  );
+  assert.equal(await readLedgerFile(dir), null);
+});
+
+test('historical articles with invalid presentation metadata do not fail later production runs', async () => {
+  const dir = await stateDir();
+  const historicalWithoutCover = {
+    ...HISTORICAL,
+    guid: 'https://masterazerbaijani.com/blog/learning-azerbaijani-as-adult/',
+    articleUrl: 'https://masterazerbaijani.com/blog/learning-azerbaijani-as-adult/',
+    title: 'Learning Azerbaijani as an Adult: What to Expect',
+    description: '',
+    coverImageUrl: 'https://masterazerbaijani.com/assets/products/poster.png',
+    pubDate: 'Fri, 30 Jan 2026 00:00:00 GMT',
+  };
+  const mock = createFetch();
+  await initializeWith(dir, mock.fetchImpl, [HISTORICAL, historicalWithoutCover]);
+  const result = await runProductionCycle({
+    mode: 'production',
+    stateDir: dir,
+    env: productionEnv(),
+    fetchImpl: mock.fetchImpl,
+    feedItems: [HISTORICAL, historicalWithoutCover],
+    now: NOW,
+  });
+  assert.equal(result.outcome, 'no_new_article');
+  assert.equal(mock.calls.some((call) => call.url.includes('/sendNow')), false);
+});
+
 test('initialization fails when the live feed has no published articles', async () => {
   const dir = await stateDir();
   await assert.rejects(
